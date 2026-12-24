@@ -11,7 +11,7 @@ const ENG = [
   { n: 'Drums', d: ['Pitch', 'Length', 'Tone', 'Drive'], v: [.5, 1, 1, .1] },
   { n: 'Sampler', d: ['Pitch', 'Start', 'Length', 'Tone'], v: [.5, 0, 1, 1] }];
 const FX = [
-  { n: 'Echo', d: ['Time', 'Tape speed', 'Feedback', 'Send'], v: [.6, .3, .4, .4] },
+  { n: 'Echo', d: ['Time', 'Speed', 'Feedback', 'Send'], v: [.6, .3, .4, .4] },
   { n: 'Spring', d: ['Tone', 'Turns', 'Damp', 'Level'], v: [.35, .46, .2, .55] },
   { n: 'Grid', d: ['Width', 'Height', 'Feedback', 'Mix'], v: [.49, .49, .55, .55] },
   { n: 'Drive', d: ['Cutoff', 'Resonance', 'Shape', 'Drive'], v: [.55, .15, .47, .49] },
@@ -27,7 +27,7 @@ const FACT = [
   ['Broken modem', 4, [.7, .5, .7, .6], [0, .5, .4, .3]], ['Chip lead', 4, [.2, 0, .5, 0], [.02, .5, .7, .2]], ['Metal drops', 4, [.4, .8, .1, .9], [0, .6, 0, .6]]
 ].map(([name, eng, p, env]) => ({ name, eng, p, env }));
 const S = { eng: 0, P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), oct: 0, scale: { r: 0, t: 0 }, chord: 0,
-  sq: { m: 0, rate: 3, swing: 0, gate: 1, len: 16, steps: [[48], [], [55], [], [60], [], [55], [58], [48], [], [55], [], [63], [], [60], []], drum: [0x1111, 0, 0x1010, 0, 0x5555, 0x4000, 0, 0], tune: [1, 0, 0x40, 0x400, 8, 0x1000, 0, 0x100], hold: false, dir: 0, oct: 0, fall: 0, chance: 0, bounce: 1, auto: true, trig: 0, add: 0, mode: 0, pts: 0,
+  sq: { m: 0, rate: 3, swing: 0, gate: 1, len: 16, steps: [[48], [], [55], [], [60], [], [55], [58], [48], [], [55], [], [63], [], [60], []], drum: [0x1111, 0, 0x1010, 0, 0x5555, 0x4000, 0, 0], tune: [1, 0, 0x40, 0x400, 8, 0x1000, 0, 0x100], hold: false, dir: 0, oct: 0, fall: 0, chance: 0, bounce: 1, trig: 0, add: 0, mode: 0, pts: 0,
     line: Array.from({ length: 32 }, (_, i) => Math.round(7 + 5 * Math.sin(i / 32 * 6.283) + 2 * Math.sin(i / 32 * 18.85))),
     duo: Array.from({ length: 14 }, (_, k) => Array.from({ length: 16 }, (_, i) => [0x1111, 0x4949, 0x5555, 0x1121, 0x9292, 0x0505, 0x2525][k % 7] >> i & 1 ? (i % 8 === 6 ? 2 : i === 11 ? 3 : 1) : 0)) }, arm: 0, bpm: 92, click: false, loop: { on: false, a: 0, b: SR * 8 }, speed: 1,
   trk: Array.from({ length: NT }, () => ({ g: .8, pan: 0, mute: false, solo: false })) };
@@ -66,7 +66,8 @@ function defaultSample() {
   for (let i = 0; i < n; i++) { const t = i / SR; let s = 0; for (const h of H) { const f = 261.6256 * h, g = Math.exp(-(((f - 700) / 500) ** 2)) + .5 * Math.exp(-(((f - 1250) / 400) ** 2)) + .15 / h; s += g * Math.sin(6.2832 * f * t + h * .5 * Math.sin(6.2832 * 4.7 * t) * Math.min(1, t)); } d[i] = s * .35 * Math.min(1, t * 9) * Math.min(1, (n - i) / 12000); }
   return d;
 }
-const loadAudio = (drum, d, slots) => { const c = d.slice(); send({ k: 'smp', drum: drum ? 1 : 0, d: c, slots }, [c.buffer]); };
+let smpPk = [], smpLen = 3;
+const loadAudio = (drum, d, slots) => { if (!drum) { const n = 110, w = Math.max(1, Math.floor(d.length / n)); smpLen = d.length / SR; smpPk = Array.from({ length: n }, (_, i) => { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 4) m = Math.max(m, Math.abs(d[j] || 0)); return m; }); const M = Math.max(.01, ...smpPk); smpPk = smpPk.map((x) => x / M); } const c = d.slice(); send({ k: 'smp', drum: drum ? 1 : 0, d: c, slots }, [c.buffer]); };
 async function boot() {
   const AC = window.AudioContext || window.webkitAudioContext;
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
@@ -93,7 +94,7 @@ function hear(m) {
   if (m.k === 'pos') { pos = m.p; wv = m.w; dirty = true; }
   else if (m.k === 'chunk') { peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
   else if (m.k === 'state') { if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; $('#play').setAttribute('aria-pressed', playing); $('#rec').setAttribute('aria-pressed', recording); $('#rev').setAttribute('aria-pressed', rev); }
-  else if (m.k === 'sq') { if (sq.on) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; light(); dirty = true; } }
+  else if (m.k === 'sq') { if (live()) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; m.ns.forEach(hit); light(); dirty = true; } }
   else if (m.k === 'undo') { undoN = m.n; $('#undo').disabled = !m.n; }
   else if (m.k === 'clip') { clipN = m.n; $('#paste').disabled = false; toast('Copied ' + (m.n / SR).toFixed(1) + ' s. Move the tape, then Paste'); }
 }
@@ -106,7 +107,7 @@ function setVal(i, v) {
   paint(i); save();
 }
 const C = 2 * Math.PI * 31;
-$('#dials').innerHTML = [0, 1, 2, 3].map(() => `<div class="dial" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="#2E3235" stroke-width="10"/><circle class="arc" cx="38" cy="38" r="31" fill="none" stroke="#B9A5F0" stroke-width="10" stroke-linecap="round" transform="rotate(90 38 38)"/></svg><div><b></b><span></span></div></div>`).join('');
+$('#dials').innerHTML = [0, 1, 2, 3].map(() => `<div class="dial" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="#2E3235" stroke-width="10"/><circle class="arc" cx="38" cy="38" r="31" fill="none" stroke-width="10" stroke-linecap="round" transform="rotate(90 38 38)"/></svg><div><b></b><span></span></div></div>`).join('');
 const dials = $$('.dial');
 function paint(i) { const c = cur(), d = dials[i], n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
 dials.forEach((d, i) => {
@@ -118,10 +119,10 @@ dials.forEach((d, i) => {
 });
 ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, onclick: () => { [...held.keys()].forEach(release); S.eng = i; fxed = -1; send({ k: 'eng', e: i }); seqSend(); ui(); } })));
 FX.forEach((f, i) => $('#fx').append(el('button', { textContent: f.n, onclick: () => { if (!S.fxon[i]) { S.fxon[i] = true; fxed = i; } else if (fxed !== i) fxed = i; else { S.fxon[i] = false; fxed = -1; } send({ k: 'fxon', e: i, on: S.fxon[i] }); ui(); } })));
-$$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; ui(); size(); });
+$$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; if (page === 'seq' && !sq.on) run(true); ui(); size(); });
 function ui() {
   $$('#engines button').forEach((b, i) => b.setAttribute('aria-pressed', i === S.eng)); $$('#fx button').forEach((b, i) => { b.setAttribute('aria-pressed', S.fxon[i]); b.classList.toggle('ed', i === fxed); });
-  $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); $('#sname').textContent = cur().t; [0, 1, 2, 3].forEach(paint);
+  $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); $('#sname').textContent = cur().t; { const p = Scenes.pal(S.eng, fxed); $('#screen').style.setProperty('--ac', p[0]); $('#screen').style.setProperty('--hot', p[1]); } [0, 1, 2, 3].forEach(paint);
   $('#ma').textContent = `Track ${S.arm + 1} armed`; $('#bpm').textContent = S.bpm + ' bpm'; $('#click').setAttribute('aria-pressed', S.click); $('#loop').setAttribute('aria-pressed', S.loop.on); keysUi(); sqUi();
   $('#speed').value = S.speed * 100; $('#spv').textContent = '×' + S.speed.toFixed(2).replace(/0$/, ''); $('#zoom').textContent = view.n >= SR * SECS ? '6 min' : view.n >= SR * 120 ? '2 min' : '30 s';
   $$('.hd').forEach((h, t) => { const k = S.trk[t]; h.children[0].setAttribute('aria-pressed', t === S.arm); h.children[1].setAttribute('aria-pressed', k.mute); h.children[2].setAttribute('aria-pressed', k.solo); h.children[3].style.setProperty('--p', k.g * 100 + '%'); h.children[3].textContent = k.g < .01 ? 'Off' : Math.round(20 * Math.log10(k.g)) + ' dB'; });
@@ -169,25 +170,26 @@ function press(id, k, v) {
   const old = held.get(id); if (old && old.k === k) return;
   if (k == null) { if (old && old.k != null) stop(old); held.set(id, { k: null }); feed(); light(); return; }
   const ns = notes(base() + k); if (old && old.k != null) { if (old.ns.join() === ns.join()) { old.k = k; light(); return; } stop(old); }
-  const fresh = ![...held.values()].some((h) => h.k != null), m = S.sq.m, mute = sq.on && !sq.write && (LIST(m) && m ? !S.sq.auto : true);
+  const fresh = ![...held.values()].some((h) => h.k != null), m = S.sq.m, mute = sq.on && !sq.write;
   held.set(id, { k, ns, mute });
-  if (mute) { if (LIST(m)) { if (!drums()) { sq.tr = base() + k - (m ? base() : 48); seqSend(); } feed(); } else if (m === 5) { duoKey(k); } else { if (fresh) sq.keep = []; feed(); } }
-  else { for (const n of ns) { cnt[n] = (cnt[n] || 0) + 1; send({ k: 'on', n, v: ns.length > 1 ? v * .72 : v }); } if (sq.write && S.sq.m === 0) { S.sq.steps[sq.at] = [...ns]; move(1); } }
+  if (mute) { if (LIST(m)) { if (S.sq.hold && fresh && sq.keep.length && sq.last === base() + k) sq.keep = []; else { sq.keep = [...ns]; sq.last = base() + k; tune(base() + k); } feed(); } else if (m === 5) { duoKey(k); } else { if (fresh) sq.keep = []; feed(); } }
+  else { for (const n of ns) { cnt[n] = (cnt[n] || 0) + 1; hit(n); send({ k: 'on', n, v: ns.length > 1 ? v * .72 : v }); } if (sq.write && S.sq.m === 0) { S.sq.steps[sq.at] = [...ns]; move(1); } }
   light();
 }
-function release(id) { const h = held.get(id); held.delete(id); if (h && h.k != null) stop(h); feed(); light(); }
+function release(id) { const h = held.get(id); held.delete(id); if (h && h.k != null) stop(h); if (h?.mute && LIST(S.sq.m) && !S.sq.hold) { const o = [...held.values()].filter((x) => x.k != null && x.mute).pop(); if (o) tune(base() + o.k); } feed(); light(); }
+const tune = (n) => { if (!drums()) { sq.tr = n - (S.sq.m ? base() : 48); seqSend(); } }; // the key sets the pitch of the pattern
 /* ---- sequencers: settings live here, timing lives in worklet.js ---- */
 const MODES = ['Steps', 'Grid', 'Arp', 'Rain', 'Draw', 'Duo'], ORDER = [0, 1, 4, 5, 2, 3], LIST = (m) => m < 2 || m === 4;
 const TRIGS = [['All', []], ['1 of 2', [1, 0]], ['3 of 4', [1, 1, 0, 1]], ['3 in 8', [1, 0, 0, 1, 0, 0, 1, 0]], ['5 in 8', [1, 0, 1, 1, 0, 1, 1, 0]], ['Bursts', [1, 1, 1, 0, 0, 0, 1, 0]]], WAYS = ['Forward', 'Reverse', 'Both', 'Random'], ADDS = [['None', 0], ['Octave', 12], ['Fifth', 7], ['Ninth', 14]];
 const RATES = [['1/4', 1], ['1/8', .5], ['1/8 T', 1 / 3], ['1/16', .25], ['1/16 T', 1 / 6], ['1/32', .125]], FALLS = [['Drizzle', [3, 4, 5, 7, 6, 8, 9, 11]], ['Shower', [2, 3, 4, 5, 3, 4, 5, 6]], ['Slow', [8, 11, 13, 16, 9, 12, 14, 15]], ['Even', [4, 8, 4, 8, 4, 8, 4, 8]]];
 const DROW = [0, 2, 3, 4, 6, 8, 11, 14], DNAME = ['Kick', 'Snare', 'Rim', 'Clap', 'Hat', 'Open', 'Tom', 'Bell'];
-const sq = { on: false, write: false, at: 0, tr: 0, keep: [], duo: [], sel: 0 }; let sqi = -1, sqn = [], rip = [];
+const sq = { on: false, write: false, at: 0, tr: 0, keep: [], duo: [], sel: 0, last: null }; let sqi = -1, sqn = [], rip = [];
 const snap = (n) => { if (!drums()) while (!inScale(n)) n--; return n; };
 const rowNote = (r) => { if (drums()) return 48 + DROW[r]; const sc = scaleOf(), M = sc || SCALES[8][1], b = base() + (sc ? S.scale.r : 0); return b + 12 * Math.floor(r / M.length) + M[r % M.length]; };
 const bits = () => drums() ? S.sq.drum : S.sq.tune;
 function seqSend() {
   const q = S.sq, m = q.m, steps = m === 0 ? q.steps.map((x) => x.map((n) => n < 0 ? -1 : snap(n + sq.tr))) : m === 1 ? Array.from({ length: 16 }, (_, i) => bits().flatMap((b, r) => b >> i & 1 ? notes(rowNote(r) + (drums() ? 0 : sq.tr)) : [])) : m === 4 ? q.line.slice(0, q.pts ? 16 : 32).map((y) => y < 0 ? [] : notes(rowNote(drums() ? y % 8 : y) + (drums() ? 0 : sq.tr))) : [];
-  send({ k: 'seq', v: { on: sq.on, kind: LIST(m) ? 'list' : m === 2 ? 'arp' : m === 5 ? 'duo' : 'rain', steps, len: m === 4 ? steps.length : q.len, need: !q.auto, mode: q.mode, trig: m === 0 || m === 2 ? TRIGS[q.trig][1] : [], add: ADDS[q.add][1], rate: SR * 60 / S.bpm * RATES[q.rate][1], swing: [0, .16, .33][q.swing], gate: [.25, .55, .95][q.gate], dir: q.dir, oct: q.oct + 1, lens: FALLS[q.fall][1], chance: [1, .75, .5][q.chance], bounce: q.bounce } });
+  send({ k: 'seq', v: { on: sq.on, kind: LIST(m) ? 'list' : m === 2 ? 'arp' : m === 5 ? 'duo' : 'rain', steps, len: m === 4 ? steps.length : q.len, mode: q.mode, trig: m === 0 || m === 2 ? TRIGS[q.trig][1] : [], add: ADDS[q.add][1], rate: SR * 60 / S.bpm * RATES[q.rate][1], swing: [0, .16, .33][q.swing], gate: [.25, .55, .95][q.gate], dir: q.dir, oct: q.oct + 1, lens: FALLS[q.fall][1], chance: [1, .75, .5][q.chance], bounce: q.bounce } });
   if (m === 5) duoSend(false);
 }
 // Duo: a level per step. 0 rest, 1 the key itself, 2 an octave up, 3 a fifth up
@@ -196,23 +198,23 @@ const duoSend = (fresh) => send({ k: 'duo', fresh, lanes: sq.duo.map(duoLane) })
 function duoKey(k) { const w = white(k); sq.sel = w; if (sq.duo.includes(w)) { if (S.sq.hold) sq.duo = sq.duo.filter((x) => x !== w); } else sq.duo = [...sq.duo, w].slice(-2); duoSend(true); dirty = true; }
 function feed() {
   if (!sq.on) return;
-  if (LIST(S.sq.m)) { send({ k: 'held', ns: [...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []) }); return; }
-  if (S.sq.m === 5) { if (!S.sq.hold) { const d = [...held.values()].filter((h) => h.k != null && h.mute).map((h) => white(h.k)), n = sq.duo.filter((w) => d.includes(w)); if (n.length !== sq.duo.length) { sq.duo = n; duoSend(false); dirty = true; } } return; }
-  const now = [...new Set([...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []))]; if (S.sq.hold) { sq.keep = [...new Set([...sq.keep, ...now])]; } else sq.keep = now; send({ k: 'held', ns: sq.keep }); dirty = true; }
+  if (LIST(S.sq.m)) { if (!S.sq.hold) sq.keep = [...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []); idle(); send({ k: 'held', ns: sq.keep }); return; }
+  if (S.sq.m === 5) { if (!S.sq.hold) { const d = [...held.values()].filter((h) => h.k != null && h.mute).map((h) => white(h.k)), n = sq.duo.filter((w) => d.includes(w)); if (n.length !== sq.duo.length) { sq.duo = n; duoSend(false); dirty = true; } } idle(); return; }
+  const now = [...new Set([...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []))]; if (S.sq.hold) { sq.keep = [...new Set([...sq.keep, ...now])]; } else sq.keep = now; idle(); send({ k: 'held', ns: sq.keep }); dirty = true; }
+const live = () => sq.on && (S.sq.m === 5 ? sq.duo : sq.keep).length > 0, idle = () => { if (!live()) { sqi = -1; sqn = []; dirty = true; } };
 const move = (d) => { sq.at = (sq.at + d + S.sq.len) % S.sq.len; seqSend(); ui(); };
-function run(on) { [...held.keys()].forEach(release); sq.on = on; sq.keep = []; sq.duo = []; sqi = -1; sqn = []; if (on && S.sq.m !== 0) sq.write = false; send({ k: 'held', ns: [] }); send({ k: 'duo', lanes: [] }); seqSend(); light(); ui(); if (on && !(LIST(S.sq.m) && S.sq.auto)) toast(S.sq.hold && !LIST(S.sq.m) ? 'Tap notes on the keyboard' : 'Hold notes on the keyboard'); }
+function run(on) { [...held.keys()].forEach(release); sq.on = on; sq.keep = []; sq.duo = []; sqi = -1; sqn = []; if (on && S.sq.m !== 0) sq.write = false; send({ k: 'held', ns: [] }); send({ k: 'duo', lanes: [] }); seqSend(); light(); ui(); if (on) toast(S.sq.hold ? 'Tap a key to start the sequence' : 'Hold a key to play the sequence'); }
 const cyc = (label, names, key, after) => el('button', { onclick: () => { S.sq[key] = (S.sq[key] + 1) % names.length; after?.(); seqSend(); ui(); } }, el('small', { textContent: label }), names[S.sq[key]]);
 const act = (t, f, on) => { const b = el('button', { textContent: t, onclick: f }); if (on != null) b.setAttribute('aria-pressed', on); return b; };
 $('#seq').onclick = () => run(!sq.on);
 function sqUi() {
   const q = S.sq, m = q.m; $('#seq').setAttribute('aria-pressed', sq.on); $('#screen').classList.toggle('sq', page === 'seq' && fxed < 0); if (page !== 'seq') return; if (fxed < 0) $('#sname').textContent = MODES[m];
-  const go = act(sq.on ? 'Stop' : 'Run', () => run(!sq.on), sq.on); go.className = 'run';
-  $('#sqm').replaceChildren(...ORDER.map((i) => act(MODES[i], () => { q.m = i; sq.write = false; sq.tr = 0; run(sq.on); }, i === m)), go);
-  const len = el('button', { onclick: () => { q.len = q.len >= 16 ? 4 : q.len + 1; sq.at %= q.len; seqSend(); ui(); } }, el('small', { textContent: 'Length' }), String(q.len)), hold = act('Hold', () => { q.hold = !q.hold; if (!q.hold) { sq.keep = []; feed(); } ui(); }, q.hold);
-  const auto = act('Hold', () => { q.auto = !q.auto; sq.tr = 0; seqSend(); ui(); toast(q.auto ? 'Plays by itself' : 'Plays while you hold a key, in that key'); }, q.auto), way = () => cyc('Direction', WAYS, 'dir'), trig = () => cyc('Pattern', TRIGS.map((x) => x[0]), 'trig'); if (LIST(m) && q.dir > 3) q.dir = 0;
-  const own = m === 0 ? [act('Write', () => { sq.write = !sq.write; if (sq.write) { [...held.keys()].forEach(release); toast('Play keys to fill the steps'); } ui(); }, sq.write), act('Rest', () => { q.steps[sq.at] = []; move(1); }), act('Tie', () => { q.steps[sq.at] = [-1]; move(1); }), act('Back', () => { sq.at = (sq.at - 1 + q.len) % q.len; q.steps[sq.at] = []; move(0); }), act('Clear', () => { q.steps = q.steps.map(() => []); sq.at = 0; sq.tr = 0; seqSend(); ui(); }), len, trig(), way(), auto]
-    : m === 1 ? [act('Clear', () => { bits().fill(0); seqSend(); ui(); }), len, way(), auto]
-    : m === 4 ? [act('Clear', () => { q.line.fill(-1); seqSend(); ui(); }), cyc('Points', ['32', '16'], 'pts'), way(), auto]
+  $('#sqm').replaceChildren(...ORDER.map((i) => act(MODES[i], () => { q.m = i; sq.write = false; sq.tr = 0; run(true); }, i === m)));
+  const len = el('button', { onclick: () => { q.len = q.len >= 16 ? 4 : q.len + 1; sq.at %= q.len; seqSend(); ui(); } }, el('small', { textContent: 'Length' }), String(q.len)), hold = act('Hold', () => { q.hold = !q.hold; if (!q.hold) { sq.keep = []; if (sq.duo.length) { sq.duo = []; duoSend(false); } feed(); } ui(); toast(q.hold ? 'Keeps playing after you let go' : 'Plays only while you hold a key'); }, q.hold);
+  const way = () => cyc('Direction', WAYS, 'dir'), trig = () => cyc('Pattern', TRIGS.map((x) => x[0]), 'trig'); if (LIST(m) && q.dir > 3) q.dir = 0;
+  const own = m === 0 ? [act('Write', () => { sq.write = !sq.write; if (sq.write) { [...held.keys()].forEach(release); toast('Play keys to fill the steps'); } ui(); }, sq.write), act('Rest', () => { q.steps[sq.at] = []; move(1); }), act('Tie', () => { q.steps[sq.at] = [-1]; move(1); }), act('Back', () => { sq.at = (sq.at - 1 + q.len) % q.len; q.steps[sq.at] = []; move(0); }), act('Clear', () => { q.steps = q.steps.map(() => []); sq.at = 0; sq.tr = 0; seqSend(); ui(); }), len, trig(), way(), hold]
+    : m === 1 ? [act('Clear', () => { bits().fill(0); seqSend(); ui(); }), len, way(), hold]
+    : m === 4 ? [act('Clear', () => { q.line.fill(-1); seqSend(); ui(); }), cyc('Points', ['32', '16'], 'pts'), way(), hold]
     : m === 5 ? [act('Clear key', () => { q.duo[sq.sel].fill(0); seqSend(); ui(); }), hold, cyc('Two keys', ['Join', 'Replace', 'Fill in'], 'mode')]
     : m === 2 ? [hold, cyc('Order', ['Up', 'Down', 'Bounce', 'Random', 'Played'], 'dir'), cyc('Octaves', ['1', '2', '3'], 'oct'), cyc('Add', ADDS.map((x) => x[0]), 'add'), trig()]
     : [hold, cyc('Rain', FALLS.map((f) => f[0]), 'fall'), cyc('Chance', ['100 %', '75 %', '50 %'], 'chance'), cyc('Bounce', ['None', 'One', 'Two'], 'bounce')];
@@ -226,27 +228,28 @@ const shown = () => sq.duo.length ? sq.duo : [sq.sel];
   c.onpointerdown = (e) => { if (S.sq.m === 5) { const b = c.getBoundingClientRect(), x = Math.floor((e.clientX - b.left - 46) / (b.width - 46) * 16), w = shown()[e.clientY - b.top > b.height / 2 ? 1 : 0]; if (w == null) return; sq.sel = w; if (x >= 0 && x < 16) { S.sq.duo[w][x] = (S.sq.duo[w][x] + 1) % (drums() ? 2 : 4); seqSend(); } ui(); } else if (S.sq.m === 1 || S.sq.m === 4) { c.setPointerCapture(e.pointerId); paintOn = null; last = ''; dab(e); } else if (S.sq.m === 0) { const x = cell(e)[0]; if (x >= 0 && x < S.sq.len) { sq.at = x; if (!sq.write) { sq.write = true; toast('Writing from step ' + (x + 1)); } ui(); } } };
   c.onpointermove = (e) => c.hasPointerCapture(e.pointerId) && dab(e); c.onpointerup = () => save(); }
 function drawSeq() {
+  const [AC, HOT] = Scenes.pal(S.eng, -1);
   const c = $('#sq'), g = c.getContext('2d'), W = c.width, H = c.height, k = Math.min(2, devicePixelRatio || 1), m = S.sq.m, q = S.sq, box = (x, y, w, h, f, r = 6) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, r * k); g.fill(); };
   if (!W || !H) return false; g.clearRect(0, 0, W, H); g.font = `600 ${13 * k}px "Familjen Grotesk",sans-serif`; g.textBaseline = 'middle'; g.textAlign = 'center';
   if (m === 0) { const w = W / 16, all = q.steps.flat().filter((n) => n >= 0), lo = Math.min(...all, 60) - 1, hi = Math.max(...all, 60) + 1;
-    q.steps.forEach((ns, i) => { const on = sq.on && sqi === i; g.globalAlpha = i < q.len ? 1 : .25; box(i * w + 2 * k, 0, w - 4 * k, H - 22 * k, on ? '#F2B632' : i % 4 ? '#1E2123' : '#2C3033'); if (sq.write && sq.at === i) { g.strokeStyle = '#F1F3F0'; g.lineWidth = 3 * k; g.stroke(); }
-      if (ns[0] === -1) box(i * w - 2 * k, H / 2 - 13 * k, w - 2 * k, 5 * k, '#B9A5F0', 3); else for (const n of ns) box(i * w + 7 * k, (H - 34 * k) * (1 - (n - lo) / (hi - lo)) , w - 14 * k, 10 * k, on ? '#1B211F' : '#B9A5F0', 5); g.fillStyle = '#F1F3F0'; g.fillText(ns[0] === -1 ? 'tie' : ns.length ? ROOTS[ns[0] % 12] : '·', i * w + w / 2, H - 9 * k); }); g.globalAlpha = 1; return false; }
+    q.steps.forEach((ns, i) => { const on = live() && sqi === i; g.globalAlpha = i < q.len ? 1 : .25; box(i * w + 2 * k, 0, w - 4 * k, H - 22 * k, on ? HOT : i % 4 ? '#1E2123' : '#2C3033'); if (sq.write && sq.at === i) { g.strokeStyle = '#FFFFFF'; g.lineWidth = 3 * k; g.stroke(); }
+      if (ns[0] === -1) box(i * w - 2 * k, H / 2 - 13 * k, w - 2 * k, 5 * k, AC, 3); else for (const n of ns) box(i * w + 7 * k, (H - 34 * k) * (1 - (n - lo) / (hi - lo)) , w - 14 * k, 10 * k, on ? '#1B211F' : AC, 5); g.fillStyle = '#FFFFFF'; g.fillText(ns[0] === -1 ? 'tie' : ns.length ? ROOTS[ns[0] % 12] : '·', i * w + w / 2, H - 9 * k); }); g.globalAlpha = 1; return false; }
   if (m === 1) { const l = 46 * k, w = (W - l) / 16, h = H / 8, b = bits();
-    for (let r = 0; r < 8; r++) { const y = (7 - r) * h; g.fillStyle = '#F1F3F0'; g.textAlign = 'left'; g.fillText(drums() ? DNAME[r] : ROOTS[rowNote(r) % 12], 0, y + h / 2); for (let i = 0; i < 16; i++) { g.globalAlpha = i < q.len ? 1 : .25; const on = b[r] >> i & 1, now = sq.on && sqi === i; box(l + i * w + 1.5 * k, y + 1.5 * k, w - 3 * k, h - 3 * k, on ? now ? '#F2B632' : '#B9A5F0' : now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 5); } } g.globalAlpha = 1; return false; }
+    for (let r = 0; r < 8; r++) { const y = (7 - r) * h; g.fillStyle = '#FFFFFF'; g.textAlign = 'left'; g.fillText(drums() ? DNAME[r] : ROOTS[rowNote(r) % 12], 0, y + h / 2); for (let i = 0; i < 16; i++) { g.globalAlpha = i < q.len ? 1 : .25; const on = b[r] >> i & 1, now = live() && sqi === i; box(l + i * w + 1.5 * k, y + 1.5 * k, w - 3 * k, h - 3 * k, on ? now ? HOT : AC : now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 5); } } g.globalAlpha = 1; return false; }
   if (m === 4) { const n = q.pts ? 16 : 32, w = W / n, h = H * .94 / 15; // one line, drawn with a finger, read from left to right
-    for (let i = 0; i < n; i++) { if (sq.on && sqi === i) box(i * w, 0, w, H, '#2C3033', 4); if (i % 4 === 0) { g.fillStyle = '#26292B'; g.fillRect(i * w, 0, 2 * k, H); } }
-    g.strokeStyle = '#B9A5F0'; g.lineWidth = 5 * k; g.lineJoin = g.lineCap = 'round'; g.beginPath(); let up = true; for (let i = 0; i < n; i++) { const y = q.line[i]; if (y < 0) { up = true; continue; } const X = (i + .5) * w, Y = (14 - y + .5) * h; up ? g.moveTo(X, Y) : g.lineTo(X, Y); up = false; } g.stroke();
-    for (let i = 0; i < n; i++) if (q.line[i] >= 0) { const now = sq.on && sqi === i; g.fillStyle = now ? '#F2B632' : '#F1F3F0'; g.beginPath(); g.arc((i + .5) * w, (14 - q.line[i] + .5) * h, (now ? 9 : 4) * k, 0, 7); g.fill(); } return false; }
+    for (let i = 0; i < n; i++) { if (live() && sqi === i) box(i * w, 0, w, H, '#2C3033', 4); if (i % 4 === 0) { g.fillStyle = '#26292B'; g.fillRect(i * w, 0, 2 * k, H); } }
+    g.strokeStyle = AC; g.lineWidth = 5 * k; g.lineJoin = g.lineCap = 'round'; g.beginPath(); let up = true; for (let i = 0; i < n; i++) { const y = q.line[i]; if (y < 0) { up = true; continue; } const X = (i + .5) * w, Y = (14 - y + .5) * h; up ? g.moveTo(X, Y) : g.lineTo(X, Y); up = false; } g.stroke();
+    for (let i = 0; i < n; i++) if (q.line[i] >= 0) { const now = live() && sqi === i; g.fillStyle = now ? HOT : '#FFFFFF'; g.beginPath(); g.arc((i + .5) * w, (14 - q.line[i] + .5) * h, (now ? 9 : 4) * k, 0, 7); g.fill(); } return false; }
   if (m === 5) { const l = 46 * k, w = (W - l) / 16, L = shown(), h = H / 2; // two ribbons, one per key; taller blocks are higher notes
-    for (let r = 0; r < 2; r++) { const id = L[r], y0 = r * h; g.fillStyle = id === sq.sel ? '#F2B632' : '#F1F3F0'; g.textAlign = 'left'; g.fillText(id == null ? '' : ROOTS[(base() + WK[id]) % 12] + (id > 6 ? ' +' : ''), 0, y0 + h / 2);
-      for (let i = 0; i < 16; i++) { const v = id == null ? 0 : q.duo[id][i], now = sq.on && sq.duo.length && sqi === i; g.globalAlpha = id == null ? .35 : 1; box(l + i * w + 2 * k, y0 + 4 * k, w - 4 * k, h - 8 * k, now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 8); if (v) { const z = (h - 8 * k) * [0, .4, 1, .7][v]; box(l + i * w + 2 * k, y0 + h - 4 * k - z, w - 4 * k, z, now ? '#F2B632' : '#B9A5F0', 8); } } } g.globalAlpha = 1; return false; }
-  const ns = sq.keep; if (!sq.on || !ns.length) { g.fillStyle = '#F1F3F0'; g.font = `600 ${17 * k}px "Familjen Grotesk",sans-serif`; g.fillText(!sq.on ? 'Press Run, then play some notes' : q.hold ? 'Tap a few notes' : 'Hold a few notes', W / 2, H / 2); return false; }
+    for (let r = 0; r < 2; r++) { const id = L[r], y0 = r * h; g.fillStyle = id === sq.sel ? HOT : '#FFFFFF'; g.textAlign = 'left'; g.fillText(id == null ? '' : ROOTS[(base() + WK[id]) % 12] + (id > 6 ? ' +' : ''), 0, y0 + h / 2);
+      for (let i = 0; i < 16; i++) { const v = id == null ? 0 : q.duo[id][i], now = live() && sqi === i; g.globalAlpha = id == null ? .35 : 1; box(l + i * w + 2 * k, y0 + 4 * k, w - 4 * k, h - 8 * k, now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 8); if (v) { const z = (h - 8 * k) * [0, .4, 1, .7][v]; box(l + i * w + 2 * k, y0 + h - 4 * k - z, w - 4 * k, z, now ? HOT : AC, 8); } } } g.globalAlpha = 1; return false; }
+  const ns = sq.keep; if (!sq.on || !ns.length) { g.fillStyle = '#FFFFFF'; g.font = `600 ${17 * k}px "Familjen Grotesk",sans-serif`; g.fillText(!sq.on ? 'Seq is off. Turn it on at the top' : q.hold ? 'Tap a few notes' : 'Hold a few notes', W / 2, H / 2); return false; }
   if (m === 2) { const p = q.dir === 4 ? [...ns] : [...ns].sort((a, b) => a - b), a = []; for (let o = 0; o <= q.oct; o++) for (const n of p) { a.push(n + 12 * o); if (q.add) a.push(n + 12 * o + ADDS[q.add][1]); } const lo = Math.min(...a), hi = Math.max(...a, lo + 1), w = Math.min(W / a.length, 90 * k), x0 = (W - w * a.length) / 2;
-    a.forEach((n, i) => { const y = H - (n - lo) / (hi - lo) * (H - 50 * k) - 32 * k; box(x0 + i * w + 3 * k, y, w - 6 * k, H - y, i === sqi ? '#F2B632' : '#B9A5F0', 10); g.fillStyle = '#1B211F'; g.fillText(ROOTS[n % 12], x0 + i * w + w / 2, y + 16 * k); }); return false; }
-  const t = performance.now(), n = Math.min(8, ns.length), w = W / n, G = H - 26 * k; g.strokeStyle = '#F1F3F0'; rip = rip.filter((r) => t - r.t < 900); // rain: a drop per note, and rings where it lands
+    a.forEach((n, i) => { const y = H - (n - lo) / (hi - lo) * (H - 50 * k) - 32 * k; box(x0 + i * w + 3 * k, y, w - 6 * k, H - y, i === sqi ? HOT : AC, 10); g.fillStyle = '#1B211F'; g.fillText(ROOTS[n % 12], x0 + i * w + w / 2, y + 16 * k); }); return false; }
+  const t = performance.now(), n = Math.min(8, ns.length), w = W / n, G = H - 26 * k; g.strokeStyle = '#FFFFFF'; rip = rip.filter((r) => t - r.t < 900); // rain: a drop per note, and rings where it lands
   g.lineWidth = 2 * k; g.beginPath(); g.moveTo(0, G); g.lineTo(W, G); g.stroke();
   for (let d = 0; d < n; d++) { const x = w * (d + .5), l = rip.filter((r) => r.d === d); for (const r of l) { const a = (t - r.t) / 900; g.globalAlpha = 1 - a; g.lineWidth = 3 * k; g.beginPath(); g.ellipse(x, G, 8 * k + a * w * .42, 3 * k + a * 13 * k, 0, 0, 7); g.stroke(); } g.globalAlpha = 1;
-    const e = l.length ? Math.min(1, (t - l[l.length - 1].t) / 420) : 1, y = 14 * k + (G - 40 * k) * (1 - e) , R = 9 * k; g.fillStyle = e < 1 ? '#F2B632' : '#F1F3F0'; g.beginPath(); g.moveTo(x, y - R * 1.6); g.quadraticCurveTo(x + R * 1.3, y + R * .2, x, y + R); g.quadraticCurveTo(x - R * 1.3, y + R * .2, x, y - R * 1.6); g.fill(); g.fillStyle = '#F1F3F0'; g.fillText(ROOTS[ns[d] % 12], x, H - 9 * k); }
+    const e = l.length ? Math.min(1, (t - l[l.length - 1].t) / 420) : 1, y = 14 * k + (G - 40 * k) * (1 - e) , R = 9 * k; g.fillStyle = e < 1 ? HOT : '#FFFFFF'; g.beginPath(); g.moveTo(x, y - R * 1.6); g.quadraticCurveTo(x + R * 1.3, y + R * .2, x, y + R); g.quadraticCurveTo(x - R * 1.3, y + R * .2, x, y - R * 1.6); g.fill(); g.fillStyle = '#FFFFFF'; g.fillText(ROOTS[ns[d] % 12], x, H - 9 * k); }
   return rip.length > 0;
 }
 function keysUi() {
@@ -280,9 +283,10 @@ $$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go)); $('#mini').o
 const go = (v) => { document.body.dataset.view = v; size(); dirty = true; };
 
 /* ---- tape screen ---- */
+const TRKC = ['#FF3D9A', '#FF7A1F', '#FFE81F', '#C4FF1F', '#1FFFB0', '#1FE5FF', '#5C9BFF', '#B07AFF'];
 for (let t = 0; t < NT; t++) {
   const k = () => S.trk[t], upd = () => { send({ k: 'trk', t, v: { ...k() } }); ui(); };
-  $('#heads').append(el('div', { className: 'hd' },
+  $('#heads').append(el('div', { className: 'hd', style: '--t:' + TRKC[t] },
     el('button', { className: 'n', textContent: t + 1, ariaLabel: 'Arm track ' + (t + 1), onclick: () => { S.arm = t; send({ k: 'arm', t }); ui(); } }),
     el('button', { className: 'm', textContent: 'Mute', onclick: () => { k().mute = !k().mute; upd(); } }), el('button', { className: 's', textContent: 'Solo', onclick: () => { k().solo = !k().solo; upd(); } }),
     el('button', { className: 'v', ariaLabel: 'Volume and pan, track ' + (t + 1), onclick: () => {
@@ -311,24 +315,26 @@ function lanes(c, a, n, full) {
   const g = c.getContext('2d'), W = c.width, H = c.height, gap = full ? 4 * Math.min(2, devicePixelRatio || 1) : 2, h = (H - gap * 7) / 8, X = (p) => (p - a) / n * W; g.clearRect(0, 0, W, H);
   const step = full ? 3 : 1;
   for (let t = 0; t < NT; t++) {
-    const y = t * (h + gap); g.fillStyle = full ? '#1C1F21' : '#2A2E30'; g.beginPath(); g.roundRect(0, y, W, h, full ? 12 : 2); g.fill();
-    g.globalAlpha = S.trk[t].mute ? .35 : 1; g.fillStyle = t === S.arm ? '#F2B632' : '#A9C2B9';
+    const y = t * (h + gap); g.fillStyle = full ? (t === S.arm ? '#2C3135' : '#17191B') : '#2A2E30'; g.beginPath(); g.roundRect(0, y, W, h, full ? 12 : 2); g.fill();
+    g.globalAlpha = S.trk[t].mute ? .35 : 1; g.fillStyle = TRKC[t];
     for (let x = 0; x < W; x += step) { const p = a + x / W * n, p2 = a + (x + step) / W * n; if (p2 >= SR * SECS) break; let m = 0, has = false; const w = SR / BINS;
       for (let q = Math.floor(p / w), e = Math.max(q + 1, Math.min(q + 40, Math.floor(p2 / w))); q < e; q++) { const b = peaks[t][Math.floor(q / BINS)]; if (b) { has = true; if (b[q % BINS] > m) m = b[q % BINS]; } }
       if (has && m > 3) { if (full) { const z = Math.max(2, m / 255 * (h - 6)); g.fillRect(x, y + (h - z) / 2, step - 1, z); } else g.fillRect(x, y, 1, h); } }
     if (recording && t === S.arm && pos > recFrom) { g.globalAlpha = .35; g.fillStyle = '#F0603C'; g.fillRect(X(recFrom), y, X(pos) - X(recFrom), h); } g.globalAlpha = 1;
   }
-  if (full) { g.strokeStyle = S.loop.on ? '#B9A5F0' : '#6C7478'; g.lineWidth = S.loop.on ? 5 : 3; g.setLineDash([12, 8]); g.beginPath(); g.roundRect(X(S.loop.a), 2, X(S.loop.b) - X(S.loop.a), H - 4, 14); g.stroke(); g.setLineDash([]); }
+  if (full) { g.strokeStyle = S.loop.on ? '#FFFFFF' : '#6C7478'; g.lineWidth = S.loop.on ? 5 : 3; g.setLineDash([12, 8]); g.beginPath(); g.roundRect(X(S.loop.a), 2, X(S.loop.b) - X(S.loop.a), H - 4, 14); g.stroke(); g.setLineDash([]); }
   g.fillStyle = '#E9F2EC'; g.fillRect(X(pos) - 2, 0, full ? 5 : 4, H);
 }
-let sm = new Float32Array(7);
+const still = matchMedia('(prefers-reduced-motion: reduce)'), hit = (n) => hits.push({ n, t: performance.now() / 1000 }); let hits = [], lvl = 0, lastDraw = 0;
 function frame() {
   requestAnimationFrame(frame); if (!dirty) return; dirty = false; const v = document.body.dataset.view;
   if (v === 'play') {
     $('#mt').textContent = fmt(pos); if ($('#mc').width) lanes($('#mc'), 0, SR * SECS, false);
     if ($('#screen').classList.contains('sq')) { size(); if (drawSeq()) dirty = true; return; }
-    const c = $('#wave'), g = c.getContext('2d'), W = c.width, H = c.height; if (!W || !H) return; g.clearRect(0, 0, W, H); g.lineCap = 'round';
-    for (let i = 0; i < 7; i++) { g.lineWidth = i === 3 ? 7 : 2.5; g.strokeStyle = i === 3 ? '#F1F3F0' : '#B9A5F0'; g.beginPath(); for (let x = 0; x < 128; x++) { const e = Math.sin(Math.PI * x / 127), y = H / 2 + (i - 3) * H * .06 + e * H * .27 * Math.tanh(2.4 * (wv[Math.min(127, Math.max(0, x + (i - 3) * 3))] || 0)) + e * H * .03 * Math.sin(x / 14 + i * .5); x ? g.lineTo(x / 127 * W, y) : g.moveTo(0, y); } g.stroke(); }
+    const c = $('#wave'), k = Math.min(2, devicePixelRatio || 1), now = performance.now(); if (!c.width || !c.height) return;
+    if (!still.matches) { dirty = true; if (now - lastDraw < 31) return; } // 30 pictures a second is enough, and kind to older iPads
+    lastDraw = now; hits = hits.filter((h) => now / 1000 - h.t < 7).slice(-14); let m = 0; for (const x of wv) m = Math.max(m, Math.abs(x)); lvl += (Math.min(1, m * 1.6) - lvl) * (m * 1.6 > lvl ? .6 : .12);
+    Scenes.draw(c.getContext('2d'), c.width / k, c.height / k, k, { t: now / 1000, lv: still.matches ? 0 : lvl, hits: still.matches ? [] : hits, eng: S.eng, fx: fxed, v: fxed >= 0 ? S.FX[fxed] : S.P[S.eng], pk: smpPk, len: smpLen, rate: (n) => 2 ** ((n - 60) / 12 + (S.P[6][0] - .5) * 2) });
   } else if (v === 'tape' && $('#lc').width) { if (view.n < SR * SECS && (pos > view.a + view.n || pos < view.a)) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
 }
 

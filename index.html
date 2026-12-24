@@ -19,7 +19,7 @@
   <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button data-go="import">Import</button></nav>
   <span class="grow"></span>
   <button id="undo" class="pill" disabled>Undo</button>
-  <button id="seq" class="pill" aria-pressed="false" aria-label="Run sequencer">Seq</button>
+  <button id="seq" class="pill" aria-pressed="false" aria-label="Sequencer on">Seq</button>
   <button id="click" class="pill" aria-pressed="false">Click</button>
   <div class="bpm"><button id="bpmdn" aria-label="Slower">−</button><span id="bpm">92 bpm</span><button id="bpmup" aria-label="Faster">+</button></div>
   <button id="home" class="round" aria-label="Back to start"><svg width="18" height="18"><path d="M3 2v14M16 2 6 9l10 7z" fill="currentColor" stroke="currentColor" stroke-width="2"/></svg></button>
@@ -58,6 +58,7 @@
 <div id="start"><div><h2>Drizzle</h2><p>A pocket studio with an 8-track tape. Turn the volume up a little.</p><button id="go">Start</button><p class="small">Effects based on op1-fx by Bombest, GPL-3.0. <a href="source.txt" target="_blank">Audio core source</a>. Not affiliated with Teenage Engineering.</p></div></div>
 <script src="dsp.js"></script>
 <script src="backup.js"></script>
+<script src="scenes.js"></script>
 <script src="app.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>

@@ -13,7 +13,7 @@ class Drizzle extends AudioWorkletProcessor {
     this.pos = 0; this.sp = 0; this.speed = 1; this.rev = false; this.play = false; this.rec = false; this.arm = 0;
     this.loop = false; this.in = 0; this.out = CH * 8; this.w = -1; this.prev = 0; this.comp = 0;
     this.undo = []; this.cur = null; this.clip = null; this.n = 0; this.pk = 0; this.click = false; this.bpm = 92; this.ck = 1e9; this.ckf = 0; this.vol = 0.8;
-    this.q = { on: false, kind: 'list', steps: [], len: 16, rate: 7190, swing: 0, gate: 0.5, dir: 0, oct: 1, lens: [3, 4, 5, 7], chance: 1, bounce: 0 }; this.held = []; this.lanes = []; this.lane = this.next = this.back = null; this.free = 0; this.qi = null; this.an = 0; this.offs = [];
+    this.q = { on: false, kind: 'list', steps: [], len: 16, rate: 7190, swing: 0, gate: 0.5, dir: 0, oct: 1, lens: [3, 4, 5, 7], chance: 1, bounce: 0 }; this.held = []; this.lanes = []; this.lane = this.next = this.back = null; this.free = 0; this.qi = null; this.cnt = 0; this.offs = [];
     this.lastDirty = -1;
     this.port.onmessage = (e) => this.msg(e.data);
   }
@@ -52,14 +52,14 @@ class Drizzle extends AudioWorkletProcessor {
       case 'on': x.note_on(m.n, m.v); break;
       case 'off': x.note_off(m.n); break;
       case 'panic': x.all_off(); this.offs = []; if (m.all) this.held = []; break;
-      case 'seq': { const was = this.q.on; Object.assign(this.q, m.v); if (this.q.on && !was) { this.free = 0; this.qi = null; this.an = 0; } if (!this.q.on && was) this.hush(); break; }
+      case 'seq': { const was = this.q.on; Object.assign(this.q, m.v); if (this.q.on && !was) { this.free = 0; this.qi = null; this.cnt = 0; } if (!this.q.on && was) this.hush(); break; }
       case 'duo': {
         const L = m.lanes, was = this.lanes.length; this.lanes = L; const last = L[L.length - 1] || null, same = (o) => o && L.find((l) => l.id === o.id);
         if (!last) { this.lane = this.next = this.back = null; break; }
-        if (!was) { this.lane = last; this.next = this.back = null; if (!this.play) { this.free = 0; this.qi = null; } }
+        if (!was) { this.lane = last; this.next = this.back = null; this.go(); }
         else { this.lane = same(this.lane) || this.lane; if (this.back) this.back = same(this.back) || this.back; if (m.fresh && last.id !== this.lane.id) this.next = last; else if (this.next) this.next = same(this.next) || this.next; }
         break; }
-      case 'held': { const was = this.held.length; this.held = m.ns; if (!was && m.ns.length) { this.an = 0; if (!this.play) { this.free = 0; this.qi = null; } } break; }
+      case 'held': { const was = this.held.length; this.held = m.ns; if (!was && m.ns.length) this.go(); break; }
       case 'eng': x.set_engine(m.e); break;
       case 'par': x.set_param(m.e, m.i, m.v); break;
       case 'env': x.set_env(m.i, m.v); break;
@@ -112,7 +112,7 @@ class Drizzle extends AudioWorkletProcessor {
     const q = this.q, H = this.held;
     const T = q.trig, play = !T || !T.length || T[i % T.length];
     if (q.kind === 'list') {
-      if (q.need && !H.length) return;
+      if (!H.length) return;
       const n = q.len, z = Math.max(1, 2 * n - 2), m = i % z, j = q.dir === 1 ? n - 1 - i % n : q.dir === 2 ? (m < n ? m : z - m) : q.dir === 3 ? Math.floor(Math.random() * n) : i % n, ns = q.steps[j] || [];
       if (ns[0] === -1) { for (const o of this.offs) o.t += q.rate; this.port.postMessage({ k: 'sq', i: j, ns: this.offs.map((o) => o.n) }); return; } // tie: keep the last notes sounding
       this.hit(play ? ns : [], j % 4 ? 0.72 : 0.9, j); return;
@@ -126,7 +126,7 @@ class Drizzle extends AudioWorkletProcessor {
     if (!H.length || (q.kind === 'arp' && !play)) return;
     if (q.kind === 'arp') {
       const p = q.dir === 4 ? [...H] : [...H].sort((a, b) => a - b), a = []; for (let o = 0; o < q.oct; o++) for (const n of p) { a.push(n + 12 * o); if (q.add) a.push(n + 12 * o + q.add); }
-      const n = a.length, k = this.an++, z = Math.max(1, 2 * n - 2), m = k % z;
+      const n = a.length, k = i, z = Math.max(1, 2 * n - 2), m = k % z;
       const j = q.dir === 1 ? n - 1 - (k % n) : q.dir === 2 ? (m < n ? m : z - m) : q.dir === 3 ? Math.floor(Math.random() * n) : k % n;
       this.hit([a[j]], k % 4 ? 0.7 : 0.88, j);
     } else H.slice(0, 8).forEach((n, d) => { // rain: each note falls on its own loop length, then bounces more softly
@@ -134,12 +134,21 @@ class Drizzle extends AudioWorkletProcessor {
       if (Math.random() <= q.chance) this.hit([n], [0.85, 0.5, 0.32][w], d);
     });
   }
+  // where we are on the tempo grid: the tape when it runs, a free clock otherwise
+  grid() {
+    const q = this.q, tape = this.play && !this.rev, c = tape ? this.pos : this.free, two = q.rate * 2, pair = Math.floor(c / two), r = c - pair * two, L = q.rate * (1 + q.swing), odd = r >= L;
+    return { tape, i: pair * 2 + (odd ? 1 : 0), into: odd ? r - L : r };
+  }
+  // a key was pressed: always start from step 1. With the tape running, a press just after a beat starts at once, otherwise it waits for the next step
+  go() {
+    this.cnt = 0; if (!(this.play && !this.rev)) { this.free = 0; this.qi = null; return; }
+    const g = this.grid(); this.qi = g.into < this.q.rate * 0.35 ? null : g.i;
+  }
   seq(N) {
     for (let j = this.offs.length - 1; j >= 0; j--) if ((this.offs[j].t -= N) <= 0) { this.x.note_off(this.offs[j].n); this.offs.splice(j, 1); }
-    const q = this.q; if (!q.on) return;
-    const tape = this.play && !this.rev, c = tape ? this.pos : this.free, two = q.rate * 2, pair = Math.floor(c / two), i = pair * 2 + (c - pair * two < q.rate * (1 + q.swing) ? 0 : 1);
-    this.free = tape ? 0 : this.free + N;
-    const key = tape ? i : -2 - i; if (key !== this.qi) { this.qi = key; this.step(i); }
+    if (!this.q.on) return;
+    const { tape, i } = this.grid(); this.free = tape ? 0 : this.free + N;
+    const key = tape ? i : -2 - i; if (key !== this.qi) { this.qi = key; this.step(this.cnt++); }
   }
   write(i, v) {
     i -= this.comp; if (i < 0 || i >= LEN) return;
