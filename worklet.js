@@ -1,0 +1,190 @@
+// Drizzle audio thread: synth core (WebAssembly) + 8-track tape. GPL-3.0-only.
+const CH = 44100, SECS = 360, LEN = CH * SECS, NT = 8;
+class Drizzle extends AudioWorkletProcessor {
+  constructor(o) {
+    super();
+    const env = { fmod: (a, b) => a % b, exp2: (a) => 2 ** a };
+    for (const k of ['sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'log2', 'atan', 'log10']) env[k] = Math[k];
+    this.x = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports;
+    this.x.init();
+    this.L = new Float32Array(this.x.memory.buffer, this.x.out_l(), 128);
+    this.R = new Float32Array(this.x.memory.buffer, this.x.out_r(), 128);
+    this.tr = Array.from({ length: NT }, () => ({ ch: new Array(SECS), g: 0.8, pan: 0, mute: false, solo: false, gl: 0.57, gr: 0.57, tl: 0.57, tR: 0.57 }));
+    this.pos = 0; this.sp = 0; this.speed = 1; this.rev = false; this.play = false; this.rec = false; this.arm = 0;
+    this.loop = false; this.in = 0; this.out = CH * 8; this.w = -1; this.prev = 0; this.comp = 0;
+    this.undo = []; this.cur = null; this.clip = null; this.n = 0; this.pk = 0; this.click = false; this.bpm = 92; this.ck = 1e9; this.ckf = 0; this.vol = 0.8;
+    this.q = { on: false, kind: 'list', steps: [], len: 16, rate: 7190, swing: 0, gate: 0.5, dir: 0, oct: 1, lens: [3, 4, 5, 7], chance: 1, bounce: 0 }; this.held = []; this.lanes = []; this.lane = this.next = this.back = null; this.free = 0; this.qi = null; this.an = 0; this.offs = [];
+    this.lastDirty = -1;
+    this.port.onmessage = (e) => this.msg(e.data);
+  }
+  mix() {
+    const solo = this.tr.some((t) => t.solo);
+    for (const t of this.tr) { const on = !t.mute && (!solo || t.solo) ? t.g : 0, a = (t.pan + 1) * Math.PI / 4; t.tl = on * Math.cos(a); t.tR = on * Math.sin(a); }
+  }
+  begin(label) { this.cur = { label, map: new Map() }; }
+  touch(t, c, make) {
+    const T = this.tr[t], key = t * 1000 + c;
+    if (this.cur && !this.cur.map.has(key)) this.cur.map.set(key, T.ch[c] ? T.ch[c].slice() : null);
+    if (!T.ch[c] && make) T.ch[c] = new Int16Array(CH);
+    return T.ch[c];
+  }
+  send(t, c) { const d = this.tr[t].ch[c]; this.port.postMessage({ k: 'chunk', t, c, d: d ? d.slice() : null }); }
+  end() {
+    if (!this.cur) return;
+    const u = this.cur; this.cur = null; this.lastDirty = -1;
+    if (!u.map.size) return;
+    for (const key of u.map.keys()) this.send(Math.floor(key / 1000), key % 1000);
+    this.undo.push(u); if (this.undo.length > 5) this.undo.shift();
+    this.port.postMessage({ k: 'undo', n: this.undo.length });
+  }
+  setRec(on) {
+    if (on === this.rec) return;
+    this.rec = on; this.w = -1;
+    if (on) this.begin('rec'); else this.end();
+    this.port.postMessage({ k: 'state', play: this.play, rec: this.rec });
+  }
+  range(t, a, b, f) {
+    for (let i = a; i < b;) { const c = Math.floor(i / CH), e = Math.min(b, (c + 1) * CH); f(c, i - c * CH, e - c * CH, i - a); i = e; }
+  }
+  msg(m) {
+    const x = this.x;
+    switch (m.k) {
+      case 'on': x.note_on(m.n, m.v); break;
+      case 'off': x.note_off(m.n); break;
+      case 'panic': x.all_off(); this.offs = []; if (m.all) this.held = []; break;
+      case 'seq': { const was = this.q.on; Object.assign(this.q, m.v); if (this.q.on && !was) { this.free = 0; this.qi = null; this.an = 0; } if (!this.q.on && was) this.hush(); break; }
+      case 'duo': {
+        const L = m.lanes, was = this.lanes.length; this.lanes = L; const last = L[L.length - 1] || null, same = (o) => o && L.find((l) => l.id === o.id);
+        if (!last) { this.lane = this.next = this.back = null; break; }
+        if (!was) { this.lane = last; this.next = this.back = null; if (!this.play) { this.free = 0; this.qi = null; } }
+        else { this.lane = same(this.lane) || this.lane; if (this.back) this.back = same(this.back) || this.back; if (m.fresh && last.id !== this.lane.id) this.next = last; else if (this.next) this.next = same(this.next) || this.next; }
+        break; }
+      case 'held': { const was = this.held.length; this.held = m.ns; if (!was && m.ns.length) { this.an = 0; if (!this.play) { this.free = 0; this.qi = null; } } break; }
+      case 'eng': x.set_engine(m.e); break;
+      case 'par': x.set_param(m.e, m.i, m.v); break;
+      case 'env': x.set_env(m.i, m.v); break;
+      case 'fx': x.set_fx(m.e, ...m.v); break;
+      case 'fxon': x.fx_on(m.e, m.on ? 1 : 0); break;
+      case 'bend': x.set_bend(m.v); break;
+      case 'smp': { const n = Math.min(m.d.length, CH * 20); x.smp_len(m.drum, 0); new Float32Array(x.memory.buffer, x.smp_ptr(m.drum), n).set(m.d.subarray(0, n)); x.smp_len(m.drum, n);
+        if (m.slots) m.slots.forEach((s, i) => x.drum_slot(i, Math.max(0, Math.min(n, s[0])), Math.max(0, Math.min(n, s[1])), s[2], s[3])); break; }
+      case 'play': this.play = m.on; if (!m.on) this.setRec(false); this.port.postMessage({ k: 'state', play: this.play, rec: this.rec }); break;
+      case 'rec': if (m.on) { this.rev = false; this.play = true; } this.setRec(m.on); break;
+      case 'arm': this.setRec(false); this.arm = m.t; break;
+      case 'seek': this.setRec(false); this.pos = Math.max(0, Math.min(LEN - 1, m.p)); break;
+      case 'speed': this.speed = m.v; break;
+      case 'rev': if (m.on) this.setRec(false); this.rev = m.on; break;
+      case 'loop': this.loop = m.on; this.in = m.a; this.out = Math.max(m.a + 2000, m.b); break;
+      case 'trk': Object.assign(this.tr[m.t], m.v); this.mix(); break;
+      case 'comp': this.comp = m.v; break;
+      case 'click': this.click = m.on; this.bpm = m.bpm; break;
+      case 'vol': this.vol = m.v; break;
+      case 'load': this.tr[m.t].ch[m.c] = m.d; break;
+      case 'lift': case 'cut': {
+        this.setRec(false); const { t, a, b } = m, clip = new Int16Array(b - a), cut = m.k === 'cut';
+        if (cut) this.begin('cut');
+        this.range(t, a, b, (c, i, j, o) => { if (!this.tr[t].ch[c]) return; const d = cut ? this.touch(t, c) : this.tr[t].ch[c]; clip.set(d.subarray(i, j), o); if (cut) d.fill(0, i, j); });
+        const n = clip.length, F = Math.min(200, n >> 1);
+        for (let i = 0; i < F; i++) { clip[i] *= i / F; clip[n - 1 - i] *= i / F; }
+        this.clip = clip; if (cut) this.end(); this.port.postMessage({ k: 'clip', n }); break; }
+      case 'paste': {
+        if (!this.clip) break; this.setRec(false); this.begin('paste');
+        const a = Math.floor(this.pos), b = Math.min(LEN, a + this.clip.length);
+        this.range(m.t, a, b, (c, i, j, o) => this.touch(m.t, c, true).set(this.clip.subarray(o, o + j - i), i)); this.end(); break; }
+      case 'write': { // import a whole buffer onto a track, second by second
+        if (m.first) { this.setRec(false); this.begin('import'); for (let c = 0; c < SECS; c++) if (this.tr[m.t].ch[c]) { this.touch(m.t, c); this.tr[m.t].ch[c] = undefined; } }
+        if (m.d) { this.touch(m.t, m.c); this.tr[m.t].ch[m.c] = m.d; }
+        if (m.last) this.end(); break; }
+      case 'clear': this.setRec(false); this.begin('clear'); for (let c = 0; c < SECS; c++) if (this.tr[m.t].ch[c]) { this.touch(m.t, c); this.tr[m.t].ch[c] = undefined; } this.end(); break;
+      case 'undo': { this.setRec(false); const u = this.undo.pop(); if (!u) break;
+        for (const [key, d] of u.map) { const t = Math.floor(key / 1000), c = key % 1000; this.tr[t].ch[c] = d || undefined; this.send(t, c); }
+        this.port.postMessage({ k: 'undo', n: this.undo.length }); break; }
+    }
+  }
+  /* ---- sequencers: every step is worked out here so timing never depends on the screen ---- */
+  hush() { for (const o of this.offs) this.x.note_off(o.n); this.offs = []; }
+  hit(ns, v, i) {
+    const q = this.q, len = Math.max(300, q.rate * q.gate);
+    for (const n of ns) { const o = this.offs.find((o) => o.n === n); if (o) { this.x.note_off(n); o.t = len; } else this.offs.push({ n, t: len }); this.x.note_on(n, ns.length > 1 ? v * 0.75 : v); }
+    this.port.postMessage({ k: 'sq', i, ns });
+  }
+  step(i) {
+    const q = this.q, H = this.held;
+    const T = q.trig, play = !T || !T.length || T[i % T.length];
+    if (q.kind === 'list') {
+      if (q.need && !H.length) return;
+      const n = q.len, z = Math.max(1, 2 * n - 2), m = i % z, j = q.dir === 1 ? n - 1 - i % n : q.dir === 2 ? (m < n ? m : z - m) : q.dir === 3 ? Math.floor(Math.random() * n) : i % n, ns = q.steps[j] || [];
+      if (ns[0] === -1) { for (const o of this.offs) o.t += q.rate; this.port.postMessage({ k: 'sq', i: j, ns: this.offs.map((o) => o.n) }); return; } // tie: keep the last notes sounding
+      this.hit(play ? ns : [], j % 4 ? 0.72 : 0.9, j); return;
+    }
+    if (q.kind === 'duo') { // up to two keys, each with its own 16 steps
+      const j = i % 16;
+      if (j === 0) { if (this.back) { this.lane = this.back; this.back = null; } if (this.next) { if (q.mode === 2) this.back = this.lane; this.lane = this.next; this.next = null; } }
+      const L = q.mode === 0 ? this.lanes : this.lane ? [this.lane] : []; if (!L.length) return;
+      this.hit([...new Set(L.flatMap((l) => l.steps[j]))], j % 4 ? 0.72 : 0.9, j); return;
+    }
+    if (!H.length || (q.kind === 'arp' && !play)) return;
+    if (q.kind === 'arp') {
+      const p = q.dir === 4 ? [...H] : [...H].sort((a, b) => a - b), a = []; for (let o = 0; o < q.oct; o++) for (const n of p) { a.push(n + 12 * o); if (q.add) a.push(n + 12 * o + q.add); }
+      const n = a.length, k = this.an++, z = Math.max(1, 2 * n - 2), m = k % z;
+      const j = q.dir === 1 ? n - 1 - (k % n) : q.dir === 2 ? (m < n ? m : z - m) : q.dir === 3 ? Math.floor(Math.random() * n) : k % n;
+      this.hit([a[j]], k % 4 ? 0.7 : 0.88, j);
+    } else H.slice(0, 8).forEach((n, d) => { // rain: each note falls on its own loop length, then bounces more softly
+      const L = q.lens[d % q.lens.length] + (d >= q.lens.length ? 1 : 0), m = i % L, w = [0, -1, 1, 2][m] ?? -1; if (w < 0 || w > q.bounce) return;
+      if (Math.random() <= q.chance) this.hit([n], [0.85, 0.5, 0.32][w], d);
+    });
+  }
+  seq(N) {
+    for (let j = this.offs.length - 1; j >= 0; j--) if ((this.offs[j].t -= N) <= 0) { this.x.note_off(this.offs[j].n); this.offs.splice(j, 1); }
+    const q = this.q; if (!q.on) return;
+    const tape = this.play && !this.rev, c = tape ? this.pos : this.free, two = q.rate * 2, pair = Math.floor(c / two), i = pair * 2 + (c - pair * two < q.rate * (1 + q.swing) ? 0 : 1);
+    this.free = tape ? 0 : this.free + N;
+    const key = tape ? i : -2 - i; if (key !== this.qi) { this.qi = key; this.step(i); }
+  }
+  write(i, v) {
+    i -= this.comp; if (i < 0 || i >= LEN) return;
+    const c = (i / CH) | 0, d = this.touch(this.arm, c, true), j = i - c * CH, s = d[j] + v * 32767;
+    d[j] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+    if (this.lastDirty >= 0 && this.lastDirty !== c) this.send(this.arm, this.lastDirty);
+    this.lastDirty = c;
+  }
+  process(_, outs) {
+    const o = outs[0], A = o[0], B = o[1] || o[0], N = A.length;
+    this.seq(N); this.x.render(N);
+    const { L, R, tr } = this, target = this.play ? (this.rev ? -this.speed : this.speed) : 0, beat = CH * 60 / this.bpm;
+    let pk = this.pk;
+    for (let i = 0; i < N; i++) {
+      this.sp += (target - this.sp) * 0.0012; if (Math.abs(target - this.sp) < 1e-4) this.sp = target;
+      let l = L[i], r = R[i]; const m = (l + r) * 0.5;
+      if (this.sp !== 0) {
+        const p = this.pos, k = Math.floor(p), f = p - k, c = (k / CH) | 0, j = k - c * CH;
+        for (let t = 0; t < NT; t++) {
+          const T = tr[t]; T.gl += (T.tl - T.gl) * 0.002; T.gr += (T.tR - T.gr) * 0.002;
+          const d = T.ch[c]; let a = 0, b = 0;
+          if (d) a = d[j];
+          if (j + 1 < CH) { if (d) b = d[j + 1]; } else { const e = T.ch[c + 1]; if (e) b = e[0]; }
+          if (a || b) { const s = (a + (b - a) * f) / 32768 * 1.3; l += s * T.gl; r += s * T.gr; }
+        }
+        if (this.rec && this.sp > 0) { // write two samples behind the play head so slow tape never re-reads fresh audio
+          const z = k - 2;
+          if (this.w < 0 || this.w > z) this.w = z;
+          else { const span = z - this.w; for (let q = 1; q <= span; q++) this.write(this.w + q, this.prev + (m - this.prev) * q / span); this.w = z; }
+        }
+        let n = p + this.sp;
+        if (this.click) { const b0 = Math.floor(p / beat), b1 = Math.floor(n / beat); if (b0 !== b1 || p === 0) { this.ck = 0; this.ckf = Math.max(b0, b1) % 4 === 0 ? 1760 : 1100; } }
+        if (this.loop) { if (this.sp > 0 && n >= this.out && p < this.out) { n = this.in; this.w = -1; } else if (this.sp < 0 && n < this.in && p >= this.in) n = this.out - 1; }
+        if (n >= LEN - 1 || n < 0) { n = n < 0 ? 0 : LEN - 2; this.play = false; this.sp = 0; this.setRec(false); this.port.postMessage({ k: 'state', play: false, rec: false }); this.pos = n; break; }
+        this.pos = n;
+      }
+      this.prev = m;
+      if (this.ck < 1500) { const s = Math.sin(this.ck * this.ckf * 2 * Math.PI / CH) * (1 - this.ck / 1500) ** 2 * 0.25; l += s; r += s; this.ck++; }
+      l *= this.vol; r *= this.vol;
+      l = l > 3 ? 1 : l < -3 ? -1 : l * (27 + l * l) / (27 + 9 * l * l); r = r > 3 ? 1 : r < -3 ? -1 : r * (27 + r * r) / (27 + 9 * r * r);
+      A[i] = l; B[i] = r; const q = Math.abs(l); if (q > pk) pk = q;
+    }
+    this.pk = pk;
+    if ((this.n += N) >= 1408) { this.n = 0; this.port.postMessage({ k: 'pos', p: this.pos, s: this.sp, v: pk, w: this.L.slice(0, 128) }); this.pk = 0; }
+    return true;
+  }
+}
+registerProcessor('drizzle', Drizzle);

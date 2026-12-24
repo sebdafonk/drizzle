@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drizzle</title>
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<meta name="apple-mobile-web-app-title" content="Drizzle">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-view="play">
+<header>
+  <h1>Drizzle</h1>
+  <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button data-go="import">Import</button></nav>
+  <span class="grow"></span>
+  <button id="undo" class="pill" disabled>Undo</button>
+  <button id="seq" class="pill" aria-pressed="false" aria-label="Run sequencer">Seq</button>
+  <button id="click" class="pill" aria-pressed="false">Click</button>
+  <div class="bpm"><button id="bpmdn" aria-label="Slower">−</button><span id="bpm">92 bpm</span><button id="bpmup" aria-label="Faster">+</button></div>
+  <button id="home" class="round" aria-label="Back to start"><svg width="18" height="18"><path d="M3 2v14M16 2 6 9l10 7z" fill="currentColor" stroke="currentColor" stroke-width="2"/></svg></button>
+  <button id="play" class="round" aria-label="Play" aria-pressed="false"><svg width="18" height="20"><path class="a" d="M2 1 17 10 2 19z" fill="currentColor"/><path class="b" d="M2 2h14v16H2z" fill="currentColor"/></svg></button>
+  <button id="rec" class="round" aria-label="Record" aria-pressed="false"><svg width="20" height="20"><circle cx="10" cy="10" r="8" fill="currentColor"/></svg></button>
+</header>
+<main>
+  <section id="v-play">
+    <div id="engines" aria-label="Engine"></div>
+    <div id="screen">
+      <div class="top"><h2 id="sname">String</h2><div id="tabs"><button data-p="sound">Sound</button><button data-p="env">Envelope</button><button data-p="seq">Seq</button></div><button id="presets">Presets</button></div>
+      <canvas id="wave" aria-hidden="true"></canvas>
+      <div id="dials"></div>
+      <div id="sqp"><div id="sqm"></div><canvas id="sq" aria-label="Sequencer pattern. Tap to edit."></canvas><div id="sqc"></div></div>
+    </div>
+    <div id="fx" aria-label="Effects"></div>
+    <button id="mini" aria-label="Open the tape"><span id="mt">0:00.0</span><canvas id="mc"></canvas><span id="ma">Track 1 armed</span></button>
+  </section>
+  <section id="v-tape">
+    <div id="lanes"><div id="heads"></div><canvas id="lc" aria-label="Tape. Tap to move, drag to select."></canvas></div>
+    <div id="tools">
+      <button id="loop" aria-pressed="false">Loop</button><button id="cut">Cut</button><button id="lift">Lift</button><button id="paste" disabled>Paste</button><button id="rev" aria-pressed="false">Reverse</button>
+      <label>Speed <input id="speed" type="range" min="25" max="200" value="100"><output id="spv">×1.0</output></label>
+      <button id="zoom">30 s</button>
+    </div>
+  </section>
+  <section id="v-import">
+    <div class="card"><div><h2>Bring in an <span class="nb">OP-1</span> backup</h2><p>Choose a .zip file, or select the files copied from the device. Nothing leaves your iPad.</p></div>
+      <div><p id="fname"></p><button id="pick">Choose files</button><input id="file" type="file" multiple hidden></div></div>
+    <div class="list"><div id="rows"></div><div class="foot"><p id="inote">Tape goes to tracks 1 to 4 and replaces what is there. Tracks 5 to 8 stay free unless you add the album.</p><button id="doit" disabled>Import selection</button></div></div>
+  </section>
+</main>
+<footer><div class="oct"><button id="ou" aria-label="Octave up">Oct ▲</button><span id="ov">C3 – B4</span><button id="od" aria-label="Octave down">Oct ▼</button></div><div class="mus"><button id="scale" aria-haspopup="dialog"><small>Scale</small><b></b></button><button id="chord" aria-haspopup="dialog"><small>Chords</small><b></b></button></div><div id="keys"></div></footer>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status"></div>
+<div id="start"><div><h2>Drizzle</h2><p>A pocket studio with an 8-track tape. Turn the volume up a little.</p><button id="go">Start</button><p class="small">Effects based on op1-fx by Bombest, GPL-3.0. <a href="source.txt" target="_blank">Audio core source</a>. Not affiliated with Teenage Engineering.</p></div></div>
+<script src="dsp.js"></script>
+<script src="backup.js"></script>
+<script src="app.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>

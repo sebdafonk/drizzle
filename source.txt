@@ -1,0 +1,3288 @@
+Drizzle audio core, complete source. GPL-3.0-only; full license text at the end.
+Effect cores: https://github.com/Bombest-Audio/op1-fx, Copyright (C) 2026 Bombest, Inc., unmodified.
+
+===== dsp/drizzle.c
+/* Drizzle audio core. Original synth engines, plus the effect cores of Bombest-Audio/op1-fx (GPL-3.0-only).
+ * Copyright (C) 2026 the Drizzle author. Licensed under GPL-3.0-only. */
+#include <math.h>
+#include <string.h>
+#include "cwo_core.h"
+#include "delay_core.h"
+#include "grid_core.h"
+#include "nitro_core.h"
+#include "phone_core.h"
+#include "punch_core.h"
+#include "spring_core.h"
+#define EX(n) __attribute__((export_name(#n)))
+#define SR 44100.0f
+#define NV 16
+#define KS 2048
+#define SMAX (44100*20)
+enum { STRING, CLUSTER, FM, WAVES, DIGITAL, DRUMS, SAMPLER, NENG };
+
+void *memset(void *d, int c, size_t n) { return __builtin_memset(d, c, n); }
+void *memcpy(void *d, const void *s, size_t n) { return __builtin_memcpy(d, s, n); }
+void *memmove(void *d, const void *s, size_t n) { return __builtin_memmove(d, s, n); }
+
+typedef struct {
+    int on, note, eng, stage, age, w, slot;
+    float vel, env, f, ph[7], lp, lp2, ap[2], ax[2], fenv, hold, held, s1, s2, g, k;
+    double pos;
+    float ks[KS];
+} voice;
+
+static voice V[NV];
+static float P[NENG][4], ENV[4] = { .02f, .4f, .7f, .3f };
+static int eng, clock_, fxon[7];
+static float bend = 1, lfo, OL[128], OR[128], TL[128], TR[128], fxg[7], FXP[7][4];
+static float smp[SMAX], drm[SMAX];
+static int smpN, drmN, dA[24], dB[24];
+static float dP[24], dV[24];
+static cwo_t cwo; static delay_t dly; static grid_t grd; static nitro_t nit; static phone_t pho; static punch_t pun; static spring_t spr;
+static float dl[500000], dr_[500000], gmem[1200000];
+static unsigned rng = 22222;
+
+static inline float noise(void) { rng = rng * 1664525u + 1013904223u; return (float)(int)rng * 4.6566e-10f; }
+static inline float sn(float p) { /* sine of p cycles */
+    p -= floorf(p); float x = p < .5f ? p * 4 - 1 : 3 - p * 4; float y = x * x;
+    return -x * (1.570796f - y * (.645964f - y * (.0796926f - y * .0046817f)));
+}
+static inline float sat(float x) { x = x < -3 ? -3 : x > 3 ? 3 : x; return x * (27 + x * x) / (27 + 9 * x * x); }
+static inline float blep(float t, float d) {
+    if (t < d) { t /= d; return t + t - t * t - 1; }
+    if (t > 1 - d) { t = (t - 1) / d; return t * t + t + t + 1; }
+    return 0;
+}
+static inline float adv(float *p, float d) { *p += d; if (*p >= 1) *p -= floorf(*p); return *p; }
+static float secs(float x) { return .002f * powf(3000.0f, x); }
+static inline float svf(voice *v, float x) {
+    float g = v->g, k = v->k, a = 1 / (1 + g * (g + k)), b = (x - v->s2 - v->s1 * (g + k)) * a;
+    float bp = b * g + v->s1; v->s1 = b * g + bp; float lp = bp * g + v->s2; v->s2 = bp * g + lp; return lp;
+}
+static void cut(voice *v, float hz, float q) { if (hz > 17000) hz = 17000; if (hz < 30) hz = 30; v->g = tanf(3.14159f * hz / SR); v->k = 1 / q; }
+
+EX(out_l) float *out_l(void) { return OL; }
+EX(out_r) float *out_r(void) { return OR; }
+EX(smp_ptr) float *smp_ptr(int d) { return d ? drm : smp; }
+EX(smp_len) void smp_len(int d, int n) { if (n > SMAX) n = SMAX; for (int i = 0; i < NV; i++) if (V[i].eng >= DRUMS) V[i].on = 0; if (d) drmN = n; else smpN = n; }
+EX(drum_slot) void drum_slot(int i, int a, int b, float pitch, float vol) { dA[i] = a; dB[i] = b; dP[i] = powf(2, pitch / 12); dV[i] = vol; }
+EX(set_engine) void set_engine(int e) { eng = e; }
+EX(set_param) void set_param(int e, int i, float v) { P[e][i] = v; }
+EX(set_env) void set_env(int i, float v) { ENV[i] = v; }
+EX(set_bend) void set_bend(float s) { bend = powf(2, s / 12); }
+
+EX(set_fx) void set_fx(int e, float a, float b, float c, float d) {
+    float *q = FXP[e]; q[0] = a; q[1] = b; q[2] = c; q[3] = d;
+    switch (e) {
+    case 0: { delay_params p = { a, b, c, d }; delay_set_params(&dly, &p); break; }
+    case 1: { spring_params p = { a, b, c, d }; spring_set_params(&spr, &p); break; }
+    case 2: { grid_params p = { a, b, c, d }; grid_set_params(&grd, &p); break; }
+    case 3: { nitro_params p = { a, b, c, d, 1 }; nitro_set_params(&nit, &p); break; }
+    case 4: { phone_params p = { a, (int)(b * 15 + .5f), (int)(c * 15 + .5f), d }; phone_set_params(&pho, &p); break; }
+    case 5: { punch_params p = { a, b, punch_rounds_from_norm(c), d }; punch_set_params(&pun, &p); break; }
+    case 6: { cwo_params p = { a, b, c, d, 1 }; cwo_set_params(&cwo, &p); break; }
+    }
+}
+EX(fx_on) void fx_on(int e, int on) {
+    if (on && fxg[e] == 0) switch (e) {
+        case 0: delay_reset(&dly); break; case 1: spring_reset(&spr); break; case 2: grid_reset(&grd); break;
+        case 3: nitro_reset(&nit); break; case 4: phone_reset(&pho); break; case 5: punch_reset(&pun); break; case 6: cwo_reset(&cwo); break; }
+    fxon[e] = on;
+}
+EX(init) void init(void) {
+    delay_init(&dly, SR, dl, dr_); spring_init(&spr, SR); grid_init(&grd, SR, gmem); nitro_init(&nit, SR); phone_init(&pho, SR); punch_init(&pun, SR); cwo_init(&cwo, SR);
+}
+EX(mem_ok) int mem_ok(void) { return delay_buffer_frames(SR) <= 500000 && grid_memory_floats(SR) <= 1200000; }
+
+EX(note_on) void note_on(int note, float vel) {
+    int b = 0; float best = 1e9f;
+    for (int i = 0; i < NV; i++) {
+        float s = !V[i].on ? -2 : (V[i].note == note && V[i].eng == eng) ? -1 : V[i].stage == 3 ? V[i].env : 10 + V[i].age * 1e-6f;
+        if (s < best) best = s, b = i;
+    }
+    voice *v = &V[b];
+    if (eng >= DRUMS && !(eng == DRUMS ? drmN : smpN)) return;
+    v->on = 1; v->note = note; v->eng = eng; v->stage = 0; v->age = clock_++; v->vel = vel; v->env = 0; v->fenv = 1; v->pos = 0;
+    v->f = 440 * powf(2, (note - 69) / 12.0f); v->lp = v->lp2 = v->s1 = v->s2 = v->held = v->hold = 0; v->ap[0] = v->ap[1] = v->ax[0] = v->ax[1] = 0;
+    for (int i = 0; i < 7; i++) v->ph[i] = eng == CLUSTER ? noise() * .5f + .5f : 0;
+    v->g = .5f; v->k = 1; v->w = 0; v->slot = ((note % 24) + 24) % 24;
+    if (eng == STRING) {
+        float per = SR / v->f, br = .08f + .9f * P[0][1], l = 0, av = 0; int n = (int)per; if (n > KS - 4) n = KS - 4;
+        int pk = 1 + (int)(n * (.08f + .4f * P[0][0]));
+        for (int i = 0; i < KS; i++) v->ks[i] = 0;
+        for (int i = 0; i < n; i++) { l += br * (noise() - l); v->ks[i] = l; }
+        for (int i = n - 1; i >= pk; i--) v->ks[i] -= .8f * v->ks[i - pk];
+        for (int i = 0; i < n; i++) av += v->ks[i];
+        for (int i = 0; i < n; i++) v->ks[i] = (v->ks[i] - av / n) * (1.6f - .6f * br);
+        v->w = n;
+    }
+}
+EX(note_off) void note_off(int n) { for (int i = 0; i < NV; i++) if (V[i].on && V[i].note == n && V[i].stage < 3 && V[i].eng != DRUMS) V[i].stage = 3; }
+EX(all_off) void all_off(void) { for (int i = 0; i < NV; i++) if (V[i].on) V[i].stage = 3; }
+
+static const float RAT[12] = { .5f, 1, 1.5f, 2, 3, 3.5f, 4, 5, 6, 7, 9, 11 };
+static void run(voice *v, int n) {
+    float *p = P[v->eng], f = v->f * bend, d = f / SR;
+    float ia = 1 / (secs(ENV[0]) * SR), kd = expf(-4 / (secs(ENV[1]) * SR)), kr = expf(-5 / (secs(ENV[3]) * SR)), su = ENV[2];
+    float a0 = p[0], a1 = p[1], a2 = p[2], a3 = p[3];
+    float per = 0, damp = 0, fb = 0, c = 0, det[6], ratio = 0, idx = 0, fdb = 0, kf = 0, hstep = 1, q = 1;
+    double inc = 0, end = 0; const float *src = 0; int st = 0; float lpk = 1;
+    int nosc = 1;
+    switch (v->eng) {
+    case STRING: {
+        damp = .55f * (1 - a1) * (1 - a1) + .015f; c = -.55f * a0 * a0;
+        float t60 = .15f * powf(80, a3); fb = powf(.001f, 1 / (t60 * f)); if (v->stage == 3) fb *= .985f;
+        per = SR / f - damp / (1 - damp) - 2 * (1 - c) / (1 + c) - 0; if (per < 2) per = 2; if (per > KS - 4) per = KS - 4; break; }
+    case CLUSTER: nosc = 1 + (int)(a1 * 5.99f); for (int i = 0; i < 6; i++) det[i] = d * powf(2, (i ? ((i & 1) ? 1 : -1) * ((i + 1) / 2) * a0 * a0 * .35f : 0) / 12 * (1 + a3 * .5f * sn(lfo * (.6f + i * .17f))));
+        cut(v, 90 * powf(180, a2) * (1 + a3 * .7f * sn(lfo * .5f)) + f * .5f, 1.1f); break;
+    case FM: ratio = RAT[(int)(a0 * 11.99f)]; idx = a1 * a1 * 2.2f; fdb = a2 * .35f; kf = expf(-3 / (.02f * powf(200, a3) * SR)); break;
+    case WAVES: d *= powf(2, a3 * .4f * sn(lfo * .43f + v->note * .31f) / 12); cut(v, 90 * powf(180, a2) + f * .5f, 1.4f); break;
+    case DIGITAL: hstep = 1 + a2 * a2 * 40; q = powf(2, 14 - 11 * a2); break;
+    case DRUMS: src = drm; st = dA[v->slot]; end = st + (dB[v->slot] - st) * (.03 + .97 * a1); if (end > drmN) end = drmN; inc = dP[v->slot] * powf(2, (a0 - .5f) * 2) * bend; lpk = .02f + .98f * a2 * a2; if (a2 > .98f) lpk = 1; break;
+    case SAMPLER: src = smp; st = (int)(a1 * .95f * smpN); end = st + (smpN - st) * (.01 + .99 * a2); inc = f / 261.6256f * powf(2, (a0 - .5f) * 2); lpk = .02f + .98f * a3 * a3; if (a3 > .98f) lpk = 1; break;
+    }
+    for (int i = 0; i < n; i++) {
+        if (v->stage == 0) { v->env += ia; if (v->env >= 1) v->env = 1, v->stage = 1; }
+        else if (v->stage == 1) v->env = su + (v->env - su) * kd;
+        else if (v->stage == 3) { v->env *= kr; if (v->env < .0004f) { v->on = 0; return; } }
+        float x = 0;
+        switch (v->eng) {
+        case STRING: {
+            float rp = v->w - per; int k = (int)floorf(rp); float fr = rp - k;
+            float y = v->ks[k & (KS - 1)] * (1 - fr) + v->ks[(k + 1) & (KS - 1)] * fr;
+            v->lp += (1 - damp) * (y - v->lp); y = v->lp;
+            for (int j = 0; j < 2; j++) { float o = c * y + v->ax[j] - c * v->ap[j]; v->ax[j] = y; v->ap[j] = o; y = o; }
+            float in = a2 * a2 * noise() * .12f * (v->stage == 3 ? 0 : 1);
+            v->ks[v->w & (KS - 1)] = sat(y * fb + in); v->w = v->w + 1; if (v->w > (1 << 20)) v->w -= 1 << 19; x = y * 3.6f; break; }
+        case CLUSTER: for (int j = 0; j < nosc; j++) { float t = adv(&v->ph[j], det[j]); x += 2 * t - 1 - blep(t, det[j]); }
+            x = svf(v, x) * (1.25f / sqrtf((float)nosc)) * .8f; break;
+        case FM: { v->fenv *= kf; float m = sn(adv(&v->ph[1], d * ratio) + v->lp * fdb); v->lp = (v->lp + m) * .5f;
+            x = sn(adv(&v->ph[0], d) + m * idx * (.25f + .75f * v->fenv)) * .9f; break; }
+        case WAVES: { float t = adv(&v->ph[0], d), w = .5f + .45f * a1, t2 = t + w; t2 -= floorf(t2);
+            float si = sn(t), tr = 1 - 4 * fabsf(t - .5f), sa = 2 * t - 1 - blep(t, d), pu = sa - (2 * t2 - 1 - blep(t2, d)), m = a0 * 3;
+            x = m < 1 ? si + (tr - si) * m : m < 2 ? tr + (sa - tr) * (m - 1) : sa + (pu - sa) * (m - 2); x = svf(v, x) * .9f; break; }
+        case DIGITAL: { float t = adv(&v->ph[0], d); float s = t * (1 + a0 * 5); s -= floorf(s);
+            float win = 1 - t * a0, u = adv(&v->ph[1], d * (1.5f + a3 * 2.5f)); x = (sn(s) * .6f + (s < .5f ? .4f : -.4f) * a0) * win;
+            x *= 1 - a1 + a1 * sn(u) * 1.5f; v->hold += 1; if (v->hold >= hstep) { v->hold -= hstep; v->held = floorf(x * q + .5f) / q; } x = v->held; break; }
+        default: { double r = st + v->pos; if (r >= end - 1) { v->on = 0; return; }
+            int k = (int)r; float fr = (float)(r - k), e = (float)(end - r); x = src[k] * (1 - fr) + src[k + 1] * fr; if (e < 200) x *= e / 200; v->pos += inc;
+            v->lp += lpk * (x - v->lp); x = v->lp; if (v->eng == DRUMS) { x *= dV[v->slot]; if (a3 > .01f) x = sat(x * (1 + a3 * 7)) * (1 - a3 * .4f); } } }
+        x *= v->vel * (v->eng == DRUMS ? .9f : v->env * .38f);
+        TL[i] += x;
+    }
+}
+EX(render) void render(int n) {
+    memset(TL, 0, sizeof TL); lfo += n / SR * 1.5f;
+    for (int i = 0; i < NV; i++) if (V[i].on) run(&V[i], n);
+    for (int i = 0; i < n; i++) OL[i] = OR[i] = TL[i];
+    static const int ORD[7] = { 3, 5, 4, 6, 2, 0, 1 };
+    for (int o = 0; o < 7; o++) {
+        int e = ORD[o]; if (!fxon[e] && fxg[e] <= 0) continue;
+        memcpy(TL, OL, sizeof TL); memcpy(TR, OR, sizeof TR);
+        switch (e) { case 0: delay_process(&dly, OL, OR, n); break; case 1: spring_process(&spr, OL, OR, n); break; case 2: grid_process(&grd, OL, OR, n); break;
+            case 3: nitro_process(&nit, OL, OR, n); break; case 4: phone_process(&pho, OL, OR, n); break; case 5: punch_process(&pun, OL, OR, n); break; case 6: cwo_process(&cwo, OL, OR, n); break; }
+        float s = fxon[e] ? .002f : -.002f;
+        for (int i = 0; i < n; i++) { float g = fxg[e] + s; g = g < 0 ? 0 : g > 1 ? 1 : g; fxg[e] = g; OL[i] = TL[i] + g * (OL[i] - TL[i]); OR[i] = TR[i] + g * (OR[i] - TR[i]); }
+    }
+}
+
+===== dsp/shim/math.h
+#pragma once
+#define M_PI 3.14159265358979323846
+#define fabsf __builtin_fabsf
+#define fabs __builtin_fabs
+#define sqrtf __builtin_sqrtf
+#define sqrt __builtin_sqrt
+#define floorf __builtin_floorf
+#define floor __builtin_floor
+#define ceilf __builtin_ceilf
+#define ceil __builtin_ceil
+#define rintf __builtin_rintf
+double sin(double);double cos(double);double tan(double);double tanh(double);double exp(double);double log(double);double pow(double,double);double fmod(double,double);double log2(double);double atan(double);double log10(double);
+#define W(n) static inline float n##f(float x){return (float)n(x);}
+W(sin)W(cos)W(tan)W(tanh)W(exp)W(log)W(log2)W(atan)W(log10)
+static inline float powf(float a,float b){return (float)pow(a,b);}
+static inline float fmodf(float a,float b){return (float)fmod(a,b);}
+static inline float exp2f(float x){return (float)pow(2.0,x);}
+static inline float fmaxf(float a,float b){return a>b?a:b;}
+static inline float fminf(float a,float b){return a<b?a:b;}
+static inline double fmax(double a,double b){return a>b?a:b;}
+static inline double fmin(double a,double b){return a<b?a:b;}
+static inline float roundf(float x){return x<0?-floorf(.5f-x):floorf(x+.5f);}
+static inline double round(double x){return x<0?-floor(.5-x):floor(x+.5);}
+static inline long lrintf(float x){return (long)rintf(x);}
+static inline long lroundf(float x){return (long)roundf(x);}
+#define isfinite(x) __builtin_isfinite(x)
+#define isnan(x) __builtin_isnan(x)
+
+===== dsp/shim/string.h
+#pragma once
+#include <stddef.h>
+void*memset(void*,int,size_t);void*memcpy(void*,const void*,size_t);void*memmove(void*,const void*,size_t);
+
+===== dsp/build.sh
+clang --target=wasm32 -O3 -mbulk-memory -fno-math-errno -Ishim  -I/home/claude/src/op1-fx/plugins/cwo/core -I/home/claude/src/op1-fx/plugins/delay/core -I/home/claude/src/op1-fx/plugins/grid/core -I/home/claude/src/op1-fx/plugins/nitro/core -I/home/claude/src/op1-fx/plugins/phone/core -I/home/claude/src/op1-fx/plugins/punch/core -I/home/claude/src/op1-fx/plugins/spring/core -c drizzle.c -o drizzle.o && wasm-ld --no-entry --allow-undefined --export-memory -z stack-size=262144 *.o -o drizzle.wasm && ls -l drizzle.wasm
+
+===== cwo/cwo_core.h
+/* Cwo DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 CWO effect: a stereo delay line with a single-sideband frequency shifter in its
+ * feedback path, and four controls (FREQ, DELAY, FDBACK, SIDEBAND). Written from scratch as float DSP. It is
+ * not a bit-exact copy of the OP-1 fixed-point code and contains no firmware code or tables.
+ *
+ * One instance processes one stereo stream. Every function is real-time safe.
+ */
+#ifndef CWO_CORE_H
+#define CWO_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Delay memory per channel, in samples. A power of two. The longest delay is CWO_MAX_DELAY_MS, or
+ * CWO_BUF_SIZE - 16 samples when the sample rate is too high for that to fit (above about 218 kHz). */
+#define CWO_BUF_SIZE 131072
+#define CWO_MAX_DELAY_MS 600.0f
+#define CWO_MIN_DELAY_MS 1.0f
+#define CWO_MAX_SHIFT_HZ 4000.0f
+#define CWO_MAX_FEEDBACK 0.92f
+
+/* Control values, all normalized 0..1. */
+typedef struct {
+    float freq;     /* shift amount, 0 Hz to CWO_MAX_SHIFT_HZ, exponential */
+    float delay;    /* delay time, CWO_MIN_DELAY_MS to CWO_MAX_DELAY_MS */
+    float fdback;   /* feedback gain, 0 to CWO_MAX_FEEDBACK */
+    float sideband; /* 0 = lower sideband (shift down), 0.5 = ring modulation, 1 = upper sideband (shift up) */
+    float mix;      /* dry/wet, 0 = input untouched (bit exact), 1 = the full effect output */
+} cwo_params;
+
+/* OP-1 factory default (raw knob values 5000, 8192, 16384, 32767 out of 32767). */
+#define CWO_DEFAULT_FREQ 0.1526f
+#define CWO_DEFAULT_DELAY 0.25f
+#define CWO_DEFAULT_FDBACK 0.5f
+#define CWO_DEFAULT_SIDEBAND 1.0f
+/* Before MIX existed the output was always the full effect, which is mix 1. The default keeps that. */
+#define CWO_DEFAULT_MIX 1.0f
+
+/* One allpass section of the Hilbert pair: two samples of input and output history. */
+typedef struct {
+    float x1, x2, y1, y2;
+} cwo_ap;
+
+typedef struct {
+    float buf[CWO_BUF_SIZE];
+    cwo_ap ap_i[4]; /* in-phase chain */
+    cwo_ap ap_q[4]; /* quadrature chain */
+    float i_delay;  /* one-sample delay that lines the two chains up at 90 degrees */
+    double phase;   /* shifter oscillator, cycles, 0..1 */
+} cwo_channel;
+
+typedef struct {
+    float sr;
+    int max_delay_samples;
+    int min_delay_samples;
+    int write_pos;
+    cwo_params target;
+    /* smoothed controls */
+    float s_freq, s_fdback, s_side, s_mix;
+    float delay_now; /* delay in samples after slew limiting */
+    float smooth_coef, delay_coef;
+    float act_peak; /* loudest wet sample since the last cwo_take_activity() */
+    cwo_channel ch[2];
+} cwo_t;
+
+/* Control curves. */
+float cwo_shift_hz(float norm);
+float cwo_delay_ms(float norm);
+float cwo_feedback_gain(float norm);
+
+void cwo_init(cwo_t *p, float sample_rate);
+void cwo_reset(cwo_t *p);
+void cwo_set_params(cwo_t *p, const cwo_params *params);
+
+/* Peak level (0..about 1.5) of the delayed, shifted signal since the last call, then cleared. For meters and
+ * animation only; it does not affect the audio. Call from the audio thread that runs cwo_process. */
+float cwo_take_activity(cwo_t *p);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels. */
+void cwo_process(cwo_t *p, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== cwo/cwo_core.c
+#include "cwo_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define TWO_PI_F 6.28318530717959f
+#define BUF_MASK (CWO_BUF_SIZE - 1)
+
+/* Hilbert pair of four first-order allpass sections in z^2 per path, after Olli Niemitalo's design. A section is
+ * y[n] = k * (x[n] + y[n-2]) - x[n-2] with k the square of the listed coefficient. The two paths keep unit
+ * magnitude and stay about 90 degrees apart from roughly 40 Hz up to just under Nyquist (checked in the tests). */
+static const float K_I[4] = {0.6923878f * 0.6923878f, 0.9360654322959f * 0.9360654322959f,
+                             0.9882295226860f * 0.9882295226860f, 0.9987488452737f * 0.9987488452737f};
+static const float K_Q[4] = {0.4021921162426f * 0.4021921162426f, 0.8561710882420f * 0.8561710882420f,
+                             0.9722909545651f * 0.9722909545651f, 0.9952884791278f * 0.9952884791278f};
+
+/* The oscillators of the two channels start a quarter turn apart, which spreads the repeats across the stereo field. */
+#define RIGHT_PHASE_OFFSET 0.25
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* Linear up to t, then a tanh-shaped knee that reaches lim with matching slope. */
+static inline float soft_clip(float x, float t, float lim)
+{
+    float a = fabsf(x);
+    if (a <= t)
+        return x;
+    float k = lim - t;
+    float z = (a - t) / k;
+    z = z > 3.0f ? 3.0f : z;
+    float z2 = z * z;
+    float y = t + k * (z * (27.0f + z2) / (27.0f + 9.0f * z2));
+    return x < 0.0f ? -y : y;
+}
+
+static inline float flush(float v)
+{
+    return fabsf(v) < 1e-20f ? 0.0f : v;
+}
+
+static inline float ap_run(cwo_ap *s, float k, float x)
+{
+    float y = k * (x + s->y2) - s->x2;
+    s->x2 = s->x1;
+    s->x1 = x;
+    s->y2 = s->y1;
+    s->y1 = flush(y);
+    return y;
+}
+
+float cwo_shift_hz(float norm)
+{
+    /* 0 Hz at the bottom, 0.5 * 8000^x - 0.5 above it: about 2 Hz at the factory default, 45 Hz at half, 4 kHz at full. */
+    return 0.5f * (powf(8000.0f, clampf(norm, 0.0f, 1.0f)) - 1.0f);
+}
+
+float cwo_delay_ms(float norm)
+{
+    float n = clampf(norm, 0.0f, 1.0f);
+    return CWO_MIN_DELAY_MS + (CWO_MAX_DELAY_MS - CWO_MIN_DELAY_MS) * n * n;
+}
+
+float cwo_feedback_gain(float norm)
+{
+    return CWO_MAX_FEEDBACK * clampf(norm, 0.0f, 1.0f);
+}
+
+static float one_pole_coef(float tau_seconds, float sr)
+{
+    return 1.0f - expf(-1.0f / (tau_seconds * sr));
+}
+
+static float delay_samples_for(const cwo_t *p, float norm)
+{
+    float d = cwo_delay_ms(norm) * 0.001f * p->sr;
+    return clampf(d, (float)p->min_delay_samples, (float)p->max_delay_samples);
+}
+
+void cwo_reset(cwo_t *p)
+{
+    for (int c = 0; c < 2; c++) {
+        memset(p->ch[c].buf, 0, sizeof p->ch[c].buf);
+        memset(p->ch[c].ap_i, 0, sizeof p->ch[c].ap_i);
+        memset(p->ch[c].ap_q, 0, sizeof p->ch[c].ap_q);
+        p->ch[c].i_delay = 0.0f;
+        p->ch[c].phase = c == 0 ? 0.0 : RIGHT_PHASE_OFFSET;
+    }
+    p->write_pos = 0;
+    p->s_freq = p->target.freq;
+    p->s_fdback = p->target.fdback;
+    p->s_side = p->target.sideband;
+    p->s_mix = p->target.mix;
+    p->delay_now = delay_samples_for(p, p->target.delay);
+    p->act_peak = 0.0f;
+}
+
+void cwo_init(cwo_t *p, float sample_rate)
+{
+    memset(p, 0, sizeof *p);
+    p->sr = sample_rate > 8000.0f ? sample_rate : 44100.0f;
+    p->target.freq = CWO_DEFAULT_FREQ;
+    p->target.delay = CWO_DEFAULT_DELAY;
+    p->target.fdback = CWO_DEFAULT_FDBACK;
+    p->target.sideband = CWO_DEFAULT_SIDEBAND;
+    p->target.mix = CWO_DEFAULT_MIX;
+    p->smooth_coef = one_pole_coef(0.02f, p->sr);
+    p->delay_coef = one_pole_coef(0.06f, p->sr);
+
+    /* Delay memory follows the sample rate: 600 ms, capped by the fixed buffer. */
+    float longest = CWO_MAX_DELAY_MS * 0.001f * p->sr;
+    float cap = (float)(CWO_BUF_SIZE - 16);
+    p->max_delay_samples = (int)(longest < cap ? longest : cap);
+    int shortest = (int)ceilf(CWO_MIN_DELAY_MS * 0.001f * p->sr);
+    p->min_delay_samples = shortest < 8 ? 8 : shortest; /* the cubic read needs a few samples of room */
+    cwo_reset(p);
+}
+
+void cwo_set_params(cwo_t *p, const cwo_params *params)
+{
+    p->target.freq = clampf(params->freq, 0.0f, 1.0f);
+    p->target.delay = clampf(params->delay, 0.0f, 1.0f);
+    p->target.fdback = clampf(params->fdback, 0.0f, 1.0f);
+    p->target.sideband = clampf(params->sideband, 0.0f, 1.0f);
+    p->target.mix = clampf(params->mix, 0.0f, 1.0f);
+}
+
+float cwo_take_activity(cwo_t *p)
+{
+    const float a = p->act_peak;
+    p->act_peak = 0.0f;
+    return a;
+}
+
+/* Four-point Catmull-Rom read, `delay` samples behind the write position. The write position itself is not valid yet. */
+static inline float read_delay(const float *buf, int write_pos, float delay)
+{
+    int di = (int)delay;
+    float f = delay - (float)di;
+    int base = write_pos - di - 1; /* sample just older than the read point */
+    float g = 1.0f - f;            /* fraction from base toward base + 1 */
+    float ym1 = buf[(base - 1) & BUF_MASK];
+    float y0 = buf[base & BUF_MASK];
+    float y1 = buf[(base + 1) & BUF_MASK];
+    float y2 = buf[(base + 2) & BUF_MASK];
+    float c1 = 0.5f * (y1 - ym1);
+    float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+    float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+    return ((c3 * g + c2) * g + c1) * g + y0;
+}
+
+void cwo_process(cwo_t *p, float *left, float *right, int frames)
+{
+    float *io[2] = {left, right};
+    const float sm = p->smooth_coef;
+    const float inv_sr = 1.0f / p->sr;
+    const float max_hz = 0.45f * p->sr;
+    float target_delay = delay_samples_for(p, p->target.delay);
+
+    for (int i = 0; i < frames; i++) {
+        p->s_freq += sm * (p->target.freq - p->s_freq);
+        p->s_fdback += sm * (p->target.fdback - p->s_fdback);
+        p->s_side += sm * (p->target.sideband - p->s_side);
+        p->s_mix += sm * (p->target.mix - p->s_mix);
+        /* The one-pole only approaches its target, so snap the last sliver. That makes mix 0 exactly dry and
+         * mix 1 exactly the effect output once the smoothing has settled. */
+        if (fabsf(p->target.mix - p->s_mix) < 1e-5f)
+            p->s_mix = p->target.mix;
+        const float mix = p->s_mix;
+
+        /* Delay time glides toward its target like tape speeding up or slowing down. Reading speed stays between
+         * 0.1x and 1.9x, so the read point is continuous and never overtakes the write point. */
+        float step = (target_delay - p->delay_now) * p->delay_coef;
+        step = clampf(step, -0.9f, 0.9f);
+        p->delay_now += step;
+
+        const float hz = fminf(cwo_shift_hz(p->s_freq), max_hz);
+        const double inc = (double)(hz * inv_sr);
+        const float fb = cwo_feedback_gain(p->s_fdback);
+        const float q_gain = 1.0f - 2.0f * p->s_side; /* weight of the sine term: -1 up, 0 ring mod, +1 down */
+
+        for (int c = 0; c < 2; c++) {
+            cwo_channel *ch = &p->ch[c];
+            const float x = io[c][i];
+
+            float d = read_delay(ch->buf, p->write_pos, p->delay_now);
+
+            /* In-phase path sees the signal one sample late, quadrature path sees it now. */
+            float vi = ch->i_delay;
+            ch->i_delay = d;
+            float vq = d;
+            for (int k = 0; k < 4; k++) {
+                vi = ap_run(&ch->ap_i[k], K_I[k], vi);
+                vq = ap_run(&ch->ap_q[k], K_Q[k], vq);
+            }
+
+            /* With a sine in, vi = sin(t) and vq = cos(t) (up to the shared phase lag), so
+             * vq*cos(w) - vi*sin(w) is the upper sideband and vq*cos(w) + vi*sin(w) the lower one. */
+            const float theta = TWO_PI_F * (float)ch->phase;
+            const float shifted = vq * cosf(theta) + q_gain * vi * sinf(theta);
+
+            ch->phase += inc;
+            if (ch->phase >= 1.0)
+                ch->phase -= 1.0;
+
+            const float a = fabsf(shifted);
+            if (a > p->act_peak)
+                p->act_peak = a;
+
+            ch->buf[p->write_pos & BUF_MASK] = flush(soft_clip(x + fb * shifted, 1.0f, 2.0f));
+            /* Parallel mix. The effect output has no latency (the dry sample is in it at once), so dry and wet
+             * line up for any delay setting. At mix 0 the input passes through untouched. */
+            if (mix <= 0.0f)
+                io[c][i] = x;
+            else {
+                const float wet = soft_clip(x + shifted, 0.9f, 1.0f);
+                io[c][i] = mix >= 1.0f ? wet : x + mix * (wet - x);
+            }
+        }
+        p->write_pos = (p->write_pos + 1) & BUF_MASK;
+    }
+}
+
+===== delay/delay_core.h
+/* Delay DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Delay effect: four controls (TIME, SPEED, FDB, INPUT) and a tape-style
+ * feedback delay. Written from scratch as float DSP. It is not a bit-exact copy of the OP-1
+ * fixed-point code and contains no firmware code or tables.
+ *
+ * The delay line memory is owned by the caller (the core never allocates): ask
+ * delay_buffer_frames() how many floats each channel needs, hand two such buffers to delay_init().
+ * One instance processes one stereo stream (two independent delay lines with shared controls).
+ * Every function is real-time safe.
+ */
+#ifndef DELAY_CORE_H
+#define DELAY_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Longest delay the controls can reach, in seconds. */
+#define DELAY_MAX_SECONDS 8.0f
+
+/* Control values, all normalized 0..1. */
+typedef struct {
+    float time;  /* loop length at full tape speed, 31 ms to 1 s, exponential */
+    float speed; /* tape speed. Delay time is loop length divided by speed; slower tape is darker */
+    float fdb;   /* feedback, 0 to 1 */
+    float input; /* level of the signal sent into the tape, 0 to 1 */
+} delay_params;
+
+/* OP-1 factory default (raw knob values 8000, 8000, 8000, 8000 out of 32767). */
+#define DELAY_DEFAULT_TIME 0.244f
+#define DELAY_DEFAULT_SPEED 0.244f
+#define DELAY_DEFAULT_FDB 0.244f
+#define DELAY_DEFAULT_INPUT 0.244f
+
+typedef struct {
+    float sr;
+    delay_params target;
+    float *buf[2]; /* caller owned, size floats each */
+    int size;
+    int w; /* write index, shared by both channels */
+    /* smoothed controls */
+    float s_time, s_speed, s_fdb, s_input;
+    float smooth_coef;
+    float d_coef;         /* follow coefficient of the delay time */
+    double d_target, d_cur; /* delay in samples; double because float cannot hold a 0.01 sample step at 8 s and 192 kHz */
+    double d_max;           /* longest delay in samples that fits the buffer */
+    float a_lp;            /* coefficient of the two loop low-pass poles */
+    int kcount;            /* samples until the next control-rate update */
+    float lp1[2], lp2[2];  /* low-pass states per channel */
+    float act_peak;        /* strongest echo level since the last delay_take_activity() */
+} delay_t;
+
+/* Floats needed per channel for a sample rate. */
+int delay_buffer_frames(float sample_rate);
+
+/* Loop length in seconds for a normalized TIME value. */
+float delay_base_seconds(float time);
+/* Tape speed as a fraction of full speed (0.03 to 1) for the SPEED value, after the 8 s ceiling is applied. */
+float delay_speed_ratio(float speed, float time);
+/* Delay time in seconds once the controls have settled. */
+float delay_time_seconds(float time, float speed);
+/* How long the echoes ring after the input stops, in seconds (capped at 30). For host tail reporting. */
+float delay_tail_seconds(const delay_params *params);
+
+/* buf_l and buf_r each hold delay_buffer_frames(sample_rate) floats. They are cleared by delay_init. */
+void delay_init(delay_t *d, float sample_rate, float *buf_l, float *buf_r);
+/* Clear the tape and all state, jump the smoothed controls to their targets. */
+void delay_reset(delay_t *d);
+void delay_set_params(delay_t *d, const delay_params *params);
+
+/* Current (smoothed) delay in seconds. For tests and meters. */
+float delay_current_seconds(const delay_t *d);
+
+/* Peak echo level (0 to about 1) seen since the last call, then cleared. For meters and animation only; it
+ * does not affect the audio. Call from the audio thread that runs delay_process. */
+float delay_take_activity(delay_t *d);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels. */
+void delay_process(delay_t *d, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== delay/delay_core.c
+#include "delay_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979f
+
+/* Longest and shortest loop at full tape speed (TIME 1 and 0). */
+#define BASE_MAX_S 1.0f
+#define BASE_MIN_S (1.0f / 32.0f)
+/* SPEED never goes below this, whatever the knob says. */
+#define RATE_MIN (1.0f / 32.0f)
+/* Shortest delay the interpolator can read, in samples. */
+#define DELAY_MIN_SAMPLES 4.0f
+/* Control-rate period: tape speed, delay target and filter coefficients are recomputed every KR samples. */
+#define KR 8
+/* The loop low-pass has its poles at RATE * POLE_HZ_AT_FULL_SPEED. Two poles together are 3 dB down at 0.64 of that,
+ * which puts the corner at about 0.4 of the Nyquist rate of a tape clocked at RATE * 44.1 kHz. */
+#define POLE_HZ_AT_FULL_SPEED 27562.5f
+/* When the delay time changes the read point glides, which pitch-shifts what is in flight like a tape speed change.
+ * Limit that to one octave either way: the delay may grow by at most 0.5 samples per sample (reads at half speed)
+ * and shrink by at most 1 sample per sample (reads at double speed). */
+#define D_GROW_MAX 0.5f
+#define D_SHRINK_MAX 1.0f
+/* Soft ceiling for what is stored on the tape. Linear up to SAT_T, then a tanh knee that reaches 1.0 with matching slope. */
+#define SAT_T 0.75f
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static inline float soft_ceiling(float x)
+{
+    float a = fabsf(x);
+    if (a <= SAT_T)
+        return x;
+    float k = 1.0f - SAT_T;
+    float z = (a - SAT_T) / k;
+    /* Pade tanh, input clamped to its accurate range */
+    z = z > 3.0f ? 3.0f : z;
+    float z2 = z * z;
+    float t = z * (27.0f + z2) / (27.0f + 9.0f * z2);
+    float y = SAT_T + k * t;
+    return x < 0.0f ? -y : y;
+}
+
+static inline float flush(float v)
+{
+    return fabsf(v) < 1e-20f ? 0.0f : v;
+}
+
+static float clamp_sr(float sr)
+{
+    return sr < 8000.0f ? 44100.0f : (sr > 384000.0f ? 384000.0f : sr);
+}
+
+int delay_buffer_frames(float sample_rate)
+{
+    return (int)ceilf(DELAY_MAX_SECONDS * clamp_sr(sample_rate)) + 16;
+}
+
+float delay_base_seconds(float time)
+{
+    /* 1/32 s at 0, 1 s at 1: five octaves */
+    return BASE_MIN_S * exp2f(5.0f * clampf(time, 0.0f, 1.0f));
+}
+
+float delay_speed_ratio(float speed, float time)
+{
+    const float base = delay_base_seconds(time);
+    float r = clampf(speed, RATE_MIN, 1.0f);
+    const float floor_r = base / DELAY_MAX_SECONDS; /* keeps the delay at or under DELAY_MAX_SECONDS */
+    return r < floor_r ? floor_r : r;
+}
+
+float delay_time_seconds(float time, float speed)
+{
+    return delay_base_seconds(time) / delay_speed_ratio(speed, time);
+}
+
+float delay_tail_seconds(const delay_params *params)
+{
+    const float t = delay_time_seconds(params->time, params->speed);
+    const float fb = clampf(params->fdb, 0.0f, 1.0f);
+    if (params->input <= 0.0f && fb <= 0.0f)
+        return t;
+    if (fb < 0.02f)
+        return t;
+    if (fb >= 0.985f)
+        return 30.0f;
+    /* repeats until the echo is 60 dB down */
+    const float repeats = logf(0.001f) / logf(fb);
+    const float tail = t * (1.0f + repeats);
+    return tail > 30.0f ? 30.0f : tail;
+}
+
+static void update_control(delay_t *d)
+{
+    const float base = delay_base_seconds(d->s_time);
+    const float rate = delay_speed_ratio(d->s_speed, d->s_time);
+    double dt = (double)base / (double)rate * (double)d->sr;
+    dt = dt < (double)DELAY_MIN_SAMPLES ? (double)DELAY_MIN_SAMPLES : (dt > d->d_max ? d->d_max : dt);
+    d->d_target = dt;
+    float fc = POLE_HZ_AT_FULL_SPEED * rate;
+    const float lim = 0.45f * d->sr;
+    fc = fc > lim ? lim : fc;
+    d->a_lp = 1.0f - expf(-2.0f * PI_F * fc / d->sr);
+}
+
+void delay_reset(delay_t *d)
+{
+    memset(d->buf[0], 0, sizeof(float) * (size_t)d->size);
+    memset(d->buf[1], 0, sizeof(float) * (size_t)d->size);
+    d->w = 0;
+    d->s_time = d->target.time;
+    d->s_speed = d->target.speed;
+    d->s_fdb = d->target.fdb;
+    d->s_input = d->target.input;
+    update_control(d);
+    d->d_cur = d->d_target;
+    d->kcount = KR;
+    d->lp1[0] = d->lp1[1] = d->lp2[0] = d->lp2[1] = 0.0f;
+    d->act_peak = 0.0f;
+}
+
+void delay_init(delay_t *d, float sample_rate, float *buf_l, float *buf_r)
+{
+    memset(d, 0, sizeof *d);
+    d->sr = clamp_sr(sample_rate);
+    d->buf[0] = buf_l;
+    d->buf[1] = buf_r;
+    d->size = delay_buffer_frames(d->sr);
+    d->d_max = (double)DELAY_MAX_SECONDS * (double)d->sr;
+    d->target.time = DELAY_DEFAULT_TIME;
+    d->target.speed = DELAY_DEFAULT_SPEED;
+    d->target.fdb = DELAY_DEFAULT_FDB;
+    d->target.input = DELAY_DEFAULT_INPUT;
+    d->smooth_coef = 1.0f - expf(-1.0f / (0.030f * d->sr));
+    d->d_coef = 1.0f - expf(-1.0f / (0.010f * d->sr));
+    delay_reset(d);
+}
+
+void delay_set_params(delay_t *d, const delay_params *params)
+{
+    d->target.time = clampf(params->time, 0.0f, 1.0f);
+    d->target.speed = clampf(params->speed, 0.0f, 1.0f);
+    d->target.fdb = clampf(params->fdb, 0.0f, 1.0f);
+    d->target.input = clampf(params->input, 0.0f, 1.0f);
+}
+
+float delay_current_seconds(const delay_t *d)
+{
+    return (float)(d->d_cur / (double)d->sr);
+}
+
+float delay_take_activity(delay_t *d)
+{
+    const float a = d->act_peak;
+    d->act_peak = 0.0f;
+    return a;
+}
+
+/* Cubic Hermite (Catmull-Rom) read between y0 and y1, f in 0..1. */
+static inline float hermite(float ym1, float y0, float y1, float y2, float f)
+{
+    const float c1 = 0.5f * (y1 - ym1);
+    const float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
+    const float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+    return ((c3 * f + c2) * f + c1) * f + y0;
+}
+
+static inline int wrap(int i, int n)
+{
+    return i < 0 ? i + n : (i >= n ? i - n : i);
+}
+
+void delay_process(delay_t *d, float *left, float *right, int frames)
+{
+    float *io[2] = {left, right};
+    const int n = d->size;
+    const float sm = d->smooth_coef;
+
+    for (int i = 0; i < frames; i++) {
+        d->s_time += sm * (d->target.time - d->s_time);
+        d->s_speed += sm * (d->target.speed - d->s_speed);
+        d->s_fdb += sm * (d->target.fdb - d->s_fdb);
+        d->s_input += sm * (d->target.input - d->s_input);
+
+        if (--d->kcount <= 0) {
+            update_control(d);
+            d->kcount = KR;
+        }
+
+        /* The delay glides toward its target, so a TIME or SPEED change sweeps the pitch of the echoes
+         * (a tape speed change) instead of jumping and clicking. */
+        double step = (double)d->d_coef * (d->d_target - d->d_cur);
+        step = step < -(double)D_SHRINK_MAX ? -(double)D_SHRINK_MAX : (step > (double)D_GROW_MAX ? (double)D_GROW_MAX : step);
+        d->d_cur += step;
+
+        const int di = (int)d->d_cur;
+        const float frac = 1.0f - (float)(d->d_cur - (double)di);
+        const int i0 = d->w - di - 1;
+        const int a = wrap(i0 - 1, n), b = wrap(i0, n), c = wrap(i0 + 1, n), e = wrap(i0 + 2, n);
+
+        const float g_in = d->s_input, fb = d->s_fdb, lp = d->a_lp;
+
+        for (int ch = 0; ch < 2; ch++) {
+            float *buf = d->buf[ch];
+            const float wet = hermite(buf[a], buf[b], buf[c], buf[e], frac);
+            float x = io[ch][i];
+            /* A NaN or runaway input must not reach the feedback loop, where it would never leave. */
+            const float feed = fabsf(x) <= 16.0f ? x : 0.0f;
+
+            float v = feed * g_in + fb * wet;
+            d->lp1[ch] += lp * (v - d->lp1[ch]);
+            d->lp2[ch] += lp * (d->lp1[ch] - d->lp2[ch]);
+            d->lp1[ch] = flush(d->lp1[ch]);
+            d->lp2[ch] = flush(d->lp2[ch]);
+            buf[d->w] = flush(soft_ceiling(d->lp2[ch]));
+
+            const float aw = fabsf(wet);
+            if (aw > d->act_peak)
+                d->act_peak = aw;
+            if (wet != 0.0f)
+                io[ch][i] = x + wet;
+        }
+        d->w = wrap(d->w + 1, n);
+    }
+}
+
+===== grid/grid_core.h
+/* Grid DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Grid effect: four controls (X, Y, Z FDB, MIX) and a 2D wave mesh that is scanned
+ * like a delay line. Written from scratch as float DSP. It is not a bit-exact copy of the OP-1 fixed-point
+ * code and contains no firmware code or tables.
+ *
+ * The mesh needs memory proportional to the sample rate, so the caller owns it: ask grid_memory_floats() how
+ * much, hand grid_init() a block that big. Everything after that is real-time safe.
+ * One instance processes one stereo stream (two independent meshes that share one scan position and one
+ * set of controls).
+ */
+#ifndef GRID_CORE_H
+#define GRID_CORE_H
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Mesh edge in cells, at 44.1 kHz. Always even. Other sample rates scale it by sqrt(rate / 44100). */
+#define GRID_MIN_CELLS 6
+#define GRID_MAX_CELLS 254
+
+/* Control values, all normalized 0..1. */
+typedef struct {
+    float x;   /* mesh width */
+    float y;   /* mesh height */
+    float zfb; /* feedback per pass through the mesh (applied squared) */
+    float mix; /* wet send and dry level together */
+} grid_params;
+
+/* OP-1 factory default (raw knob values 8000, 8000, 18000, 18000). X and Y are raw values out of an inferred
+ * 16383 range (see docs/DSP.md), Z FDB and MIX are out of 32767. */
+#define GRID_DEFAULT_X 0.4883f
+#define GRID_DEFAULT_Y 0.4883f
+#define GRID_DEFAULT_ZFB 0.5494f
+#define GRID_DEFAULT_MIX 0.5494f
+
+/* Normalized X or Y to a mesh edge in cells (even, GRID_MIN_CELLS..GRID_MAX_CELLS, at 44.1 kHz) and back. */
+int grid_cells_from_norm(float v);
+float grid_norm_from_cells(int cells);
+
+/* Length of one pass through the mesh in milliseconds for the given edges (44.1 kHz cells). The mesh takes one
+ * pass to advance one time step, so this is the spacing of the repeats. */
+float grid_pass_ms(int cells_x, int cells_y);
+
+/* Floats of working memory grid_init() needs at this sample rate. */
+size_t grid_memory_floats(float sample_rate);
+
+typedef struct {
+    int j, c, par; /* row-pair index, column, which of the two time planes */
+} grid_ptr;
+
+typedef struct {
+    float sr;
+    float scale;           /* sqrt(sr / 44100) */
+    int stride;            /* floats per mesh row, also the largest edge for this rate */
+    float *win;            /* window over columns 1..W, length stride + 1 */
+    float *plane[2][2];    /* [channel][time plane], each stride * stride */
+    grid_params target;
+    int nx, ny;            /* committed mesh edges (cells, even) */
+    int nx_t, ny_t;        /* wanted mesh edges */
+    int W, R;              /* interior columns, interior row pairs */
+    grid_ptr a, b, d1, d2; /* update heads for odd and even rows, and the write heads in front of them */
+    int b_stall;           /* samples B and D2 still have to wait after a resize */
+    float s_zfb, s_mix;    /* smoothed controls */
+    float smooth_coef;
+    float gate, gate_step; /* ducks the wet path while the mesh is re-dimensioned */
+    int fade_len;          /* samples of the wet fade around a resize */
+    int stage;             /* 0 steady, 1 fading out before a resize, 2 fading back in */
+    int hold, hold_len;    /* samples before the next resize is allowed */
+    float act_peak;        /* loudest wet sample since the last grid_take_activity() */
+} grid_t;
+
+/* `mem` must hold grid_memory_floats(sample_rate) floats. It is cleared by grid_reset(). */
+void grid_init(grid_t *g, float sample_rate, float *mem);
+void grid_reset(grid_t *g);
+void grid_set_params(grid_t *g, const grid_params *params);
+
+/* Loudest wet output sample (0..1.5, about 0.3 for a normal hit) since the last call, then cleared. For meters and
+ * animation only; it does not affect the audio. Call from the audio thread that runs grid_process. */
+float grid_take_activity(grid_t *g);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels. */
+void grid_process(grid_t *g, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== grid/grid_core.c
+#include "grid_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979f
+
+/* The mesh stores two time planes. A pass visits every interior cell once and advances the mesh by one time step:
+ * new = g * (0.5 * (sum of the four neighbours in the other plane) - old). That is the 2D waveguide mesh update with a
+ * loss factor g. One pass takes (W * R) samples, so the mesh is a delay line whose taps are coupled to their neighbours
+ * one sample apart (left and right cell) and half a row apart (the cells above and below).
+ *
+ * Two heads scan in step. Head A walks the odd rows, head B the even rows, B half a row ahead of A. Both are weighted by a
+ * half-sine over the row, so the pair always sums to unit power and the readout is continuous at the row ends. The write
+ * heads D1 and D2 sit three rows in front of A and B and inject the input into the cells those heads reach next. */
+
+#define LEAD_ROWS 3
+#define RESIZE_STEP 4  /* most cells an edge may change by in one resize */
+#define SAT_T 0.5f     /* cells are linear up to this level ... */
+#define SAT_MAX 0.7f   /* ... and ease into this ceiling, so two heads sum to at most about 1 */
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static inline float cell_sat(float x)
+{
+    const float a = fabsf(x);
+    if (a <= SAT_T)
+        return a < 1e-18f ? 0.0f : x; /* flush denormals */
+    const float k = SAT_MAX - SAT_T;
+    float z = (a - SAT_T) / k;
+    z = z > 3.0f ? 3.0f : z;
+    const float z2 = z * z;
+    const float y = SAT_T + k * (z * (27.0f + z2) / (27.0f + 9.0f * z2)); /* Pade tanh */
+    return x < 0.0f ? -y : y;
+}
+
+/* One mesh cell: the 2D waveguide update with loss, g = window * Z FDB^2. q is the plane holding the previous time step,
+ * p the plane holding the one before it, which this cell overwrites. */
+static inline float update_cell(const float *q, float *p, int idx, int stride, float g)
+{
+    const float n = cell_sat(g * (0.5f * (q[idx - stride] + q[idx + stride] + q[idx - 1] + q[idx + 1]) - p[idx]));
+    p[idx] = n;
+    return n;
+}
+
+static int even_round(float v)
+{
+    return 2 * (int)floorf(v * 0.5f + 0.5f);
+}
+
+static float sample_rate_scale(float sr)
+{
+    return sqrtf(sr / 44100.0f);
+}
+
+static int max_cells(float scale)
+{
+    const int n = even_round((float)GRID_MAX_CELLS * scale);
+    return n < GRID_MIN_CELLS ? GRID_MIN_CELLS : n;
+}
+
+int grid_cells_from_norm(float v)
+{
+    /* Units of 2 cells: 3..127. The OP-1 raw value shifted right by 7 is the unit count, and its knob is taken
+     * to span 0..16383, so the normalized value times 128 is that count. */
+    int u = (int)floorf(clampf(v, 0.0f, 1.0f) * 128.0f);
+    u = u < 3 ? 3 : (u > 127 ? 127 : u);
+    return 2 * u;
+}
+
+float grid_norm_from_cells(int cells)
+{
+    int u = cells / 2;
+    u = u < 3 ? 3 : (u > 127 ? 127 : u);
+    return ((float)u + 0.5f) / 128.0f;
+}
+
+float grid_pass_ms(int cells_x, int cells_y)
+{
+    const int w = cells_x - 2, r = (cells_y - 2) / 2;
+    return 1000.0f * (float)(w * r) / 44100.0f;
+}
+
+size_t grid_memory_floats(float sample_rate)
+{
+    const float sr = clampf(sample_rate, 8000.0f, 384000.0f);
+    const size_t n = (size_t)max_cells(sample_rate_scale(sr));
+    return (n + 1) + 4u * n * n;
+}
+
+static int scaled_cells(const grid_t *g, float norm)
+{
+    int n = even_round((float)grid_cells_from_norm(norm) * g->scale);
+    n = n < GRID_MIN_CELLS ? GRID_MIN_CELLS : n;
+    return n > g->stride ? g->stride : n;
+}
+
+static void ptr_step(grid_ptr *p, int W, int R)
+{
+    if (++p->c > W) {
+        p->c = 1;
+        if (++p->j >= R) {
+            p->j = 0;
+            p->par ^= 1;
+        }
+    }
+}
+
+static void ptr_add_rows(grid_ptr *p, int rows, int R)
+{
+    const int t = p->j + rows;
+    p->par ^= (t / R) & 1;
+    p->j = t % R;
+}
+
+/* Place every head from A for the current dimensions. Only for a mesh that holds no data yet. */
+static void sync_heads(grid_t *g)
+{
+    const int W = g->W, R = g->R;
+    g->a.c = g->a.c < 1 ? 1 : (g->a.c > W ? W : g->a.c);
+    g->a.j = g->a.j >= R ? R - 1 : g->a.j;
+    g->b = g->a;
+    g->b.c += W / 2;
+    if (g->b.c > W) {
+        g->b.c -= W;
+        if (++g->b.j >= R) {
+            g->b.j = 0;
+            g->b.par ^= 1;
+        }
+    }
+    g->d1 = g->a;
+    ptr_add_rows(&g->d1, LEAD_ROWS, R);
+    g->d2 = g->b;
+    ptr_add_rows(&g->d2, LEAD_ROWS, R);
+    g->b_stall = 0;
+}
+
+/* Keep head B half a row ahead of A after the row length changed, without a seam. Moving B to a new cell would skip or
+ * repeat cells, leaving a few of them a time step off from their neighbours, and that reads out as a click. Instead B
+ * either pauses for a couple of samples (it needs to be less far ahead) or updates the cells it has to cover right now
+ * (it needs to be further ahead). A is at the start of a row, so it needs no change. */
+static void retime_heads(grid_t *g)
+{
+    const int W = g->W, R = g->R, S = g->stride;
+    const int want = 1 + W / 2;
+    g->a.c = 1;
+    if (g->b.c > W) { /* only for very short rows */
+        g->b.c = 1;
+        if (++g->b.j >= R) {
+            g->b.j = 0;
+            g->b.par ^= 1;
+        }
+    }
+    g->b_stall = 0;
+    int delta = want - g->b.c;
+    if (delta < 0) {
+        g->b_stall = -delta;
+    } else {
+        const float zz = g->s_zfb * g->s_zfb;
+        for (; delta > 0 && g->b.c < W; delta--) {
+            const int idx = (2 * g->b.j + 2) * S + g->b.c;
+            for (int ch = 0; ch < 2; ch++)
+                update_cell(g->plane[ch][g->b.par ^ 1], g->plane[ch][g->b.par], idx, S, g->win[g->b.c] * zz);
+            g->b.c++;
+        }
+    }
+    g->d1 = g->a;
+    ptr_add_rows(&g->d1, LEAD_ROWS, R);
+    g->d2 = g->b;
+    ptr_add_rows(&g->d2, LEAD_ROWS, R);
+}
+
+static void zero_cols(float *p, int stride, int rows, int c0, int c1)
+{
+    for (int r = 0; r < rows; r++)
+        for (int c = c0; c <= c1; c++)
+            p[r * stride + c] = 0.0f;
+}
+
+static void zero_rows(float *p, int stride, int cols, int r0, int r1)
+{
+    for (int r = r0; r <= r1; r++)
+        for (int c = 0; c < cols; c++)
+            p[r * stride + c] = 0.0f;
+}
+
+/* Switch to new dimensions. Cells that become part of the mesh are zeroed so stale values from an earlier, larger
+ * mesh cannot come back. The last column and row are the boundary and must read as zero. */
+static void set_dimensions(grid_t *g, int nx, int ny, int retime)
+{
+    const int ox = g->nx, oy = g->ny;
+    for (int ch = 0; ch < 2; ch++) {
+        for (int pl = 0; pl < 2; pl++) {
+            float *p = g->plane[ch][pl];
+            zero_cols(p, g->stride, ny, nx > ox ? ox - 1 : nx - 1, nx - 1);
+            zero_rows(p, g->stride, nx, ny > oy ? oy - 1 : ny - 1, ny - 1);
+        }
+    }
+    g->nx = nx;
+    g->ny = ny;
+    g->W = nx - 2;
+    g->R = (ny - 2) / 2;
+    for (int c = 1; c <= g->W; c++)
+        g->win[c] = sinf(PI_F * ((float)c - 0.5f) / (float)g->W);
+    if (retime)
+        retime_heads(g);
+    else
+        sync_heads(g);
+}
+
+/* The next size on the way to the wanted one, given where head A is. Making the mesh shorter is only allowed while A and B
+ * still have a row left in the shorter mesh, otherwise a head would wrap early and leave part of the mesh a time step
+ * behind. */
+static void plan_resize(const grid_t *g, int *nx, int *ny)
+{
+    int dx = g->nx_t - g->nx, dy = g->ny_t - g->ny;
+    dx = dx > RESIZE_STEP ? RESIZE_STEP : (dx < -RESIZE_STEP ? -RESIZE_STEP : dx);
+    dy = dy > RESIZE_STEP ? RESIZE_STEP : (dy < -RESIZE_STEP ? -RESIZE_STEP : dy);
+    if (dy < 0 && g->a.j > (g->ny + dy - 2) / 2 - 2)
+        dy = 0;
+    *nx = g->nx + dx;
+    *ny = g->ny + dy;
+}
+
+void grid_init(grid_t *g, float sample_rate, float *mem)
+{
+    memset(g, 0, sizeof *g);
+    g->sr = clampf(sample_rate, 8000.0f, 384000.0f);
+    g->scale = sample_rate_scale(g->sr);
+    g->stride = max_cells(g->scale);
+    const size_t plane_floats = (size_t)g->stride * (size_t)g->stride;
+    g->win = mem;
+    float *p = mem + (g->stride + 1);
+    for (int ch = 0; ch < 2; ch++)
+        for (int pl = 0; pl < 2; pl++, p += plane_floats)
+            g->plane[ch][pl] = p;
+    g->target.x = GRID_DEFAULT_X;
+    g->target.y = GRID_DEFAULT_Y;
+    g->target.zfb = GRID_DEFAULT_ZFB;
+    g->target.mix = GRID_DEFAULT_MIX;
+    g->smooth_coef = 1.0f - expf(-1.0f / (0.005f * g->sr));
+    g->fade_len = (int)(0.0015f * g->sr);
+    g->gate_step = 1.0f / (float)g->fade_len;
+    g->hold_len = (int)(0.02f * g->sr);
+    grid_reset(g);
+}
+
+void grid_reset(grid_t *g)
+{
+    const size_t plane_floats = (size_t)g->stride * (size_t)g->stride;
+    memset(g->win, 0, sizeof(float) * (size_t)(g->stride + 1));
+    for (int ch = 0; ch < 2; ch++)
+        for (int pl = 0; pl < 2; pl++)
+            memset(g->plane[ch][pl], 0, sizeof(float) * plane_floats);
+    g->nx_t = scaled_cells(g, g->target.x);
+    g->ny_t = scaled_cells(g, g->target.y);
+    g->nx = g->nx_t;
+    g->ny = g->ny_t;
+    memset(&g->a, 0, sizeof g->a);
+    g->a.c = 1;
+    set_dimensions(g, g->nx, g->ny, 0);
+    g->s_zfb = g->target.zfb;
+    g->s_mix = g->target.mix;
+    g->gate = 1.0f;
+    g->stage = 0;
+    g->hold = 0;
+    g->act_peak = 0.0f;
+}
+
+void grid_set_params(grid_t *g, const grid_params *p)
+{
+    g->target.x = clampf(p->x, 0.0f, 1.0f);
+    g->target.y = clampf(p->y, 0.0f, 1.0f);
+    g->target.zfb = clampf(p->zfb, 0.0f, 1.0f);
+    g->target.mix = clampf(p->mix, 0.0f, 1.0f);
+    g->nx_t = scaled_cells(g, g->target.x);
+    g->ny_t = scaled_cells(g, g->target.y);
+}
+
+float grid_take_activity(grid_t *g)
+{
+    const float a = g->act_peak;
+    g->act_peak = 0.0f;
+    return a;
+}
+
+static inline float approach(float s, float t, float coef)
+{
+    s += coef * (t - s);
+    return fabsf(t - s) < 1e-6f ? t : s;
+}
+
+void grid_process(grid_t *g, float *left, float *right, int frames)
+{
+    float *io[2] = {left, right};
+    const int S = g->stride;
+    const float coef = g->smooth_coef;
+
+    for (int i = 0; i < frames; i++) {
+        g->s_zfb = approach(g->s_zfb, g->target.zfb, coef);
+        g->s_mix = approach(g->s_mix, g->target.mix, coef);
+
+        /* Re-dimensioning moves the heads, which would click. A resize therefore waits for the start of a row
+         * (so the scan front stays where it was), takes at most RESIZE_STEP cells at a time, and happens while the
+         * wet path is faded out. The fade starts one fade-length before the row ends so the mesh changes at silence. */
+        if (g->stage == 0) {
+            if (g->hold > 0)
+                g->hold--;
+            else if (g->nx != g->nx_t || g->ny != g->ny_t) {
+                int nx, ny;
+                plan_resize(g, &nx, &ny);
+                if (nx != g->nx || ny != g->ny)
+                    g->stage = 1;
+            }
+        }
+        if (g->stage == 1) {
+            if (g->W <= g->fade_len || g->W - g->a.c + 1 <= g->fade_len || g->gate < 1.0f)
+                g->gate -= g->gate_step;
+            if (g->gate <= 0.0f) {
+                g->gate = 0.0f;
+                if (g->a.c == 1) {
+                    int nx, ny;
+                    plan_resize(g, &nx, &ny);
+                    if (nx != g->nx || ny != g->ny)
+                        set_dimensions(g, nx, ny, 1);
+                    g->stage = 2;
+                    g->hold = g->hold_len;
+                }
+            }
+        } else if (g->stage == 2) {
+            g->gate += g->gate_step;
+            if (g->gate >= 1.0f) {
+                g->gate = 1.0f;
+                g->stage = 0;
+            }
+        }
+
+        const float *win = g->win;
+        const float zz = g->s_zfb * g->s_zfb;
+        const float dry = 2.0f * (1.0f - g->s_mix) < 1.0f ? 2.0f * (1.0f - g->s_mix) : 1.0f;
+        const float send = g->s_mix * g->gate;
+        const float wa = win[g->a.c], wb = win[g->b.c], wd1 = win[g->d1.c], wd2 = win[g->d2.c];
+        const float ga = wa * zz, gb = wb * zz;
+        const int ia = (2 * g->a.j + 1) * S + g->a.c;
+        const int ib = (2 * g->b.j + 2) * S + g->b.c;
+        const int id1 = (2 * g->d1.j + 1) * S + g->d1.c;
+        const int id2 = (2 * g->d2.j + 2) * S + g->d2.c;
+        float peak = 0.0f;
+        const int stall = g->b_stall > 0;
+        if (stall)
+            g->b_stall--;
+
+        for (int ch = 0; ch < 2; ch++) {
+            float *pa = g->plane[ch][g->a.par], *qa = g->plane[ch][g->a.par ^ 1];
+            float *pb = g->plane[ch][g->b.par], *qb = g->plane[ch][g->b.par ^ 1];
+            const float x = io[ch][i];
+            /* keep one bad input sample from poisoning the mesh */
+            const float xi = fabsf(x) <= 4.0f ? x : (x > 4.0f ? 4.0f : (x < -4.0f ? -4.0f : 0.0f));
+            const float v = xi * send;
+            g->plane[ch][g->d1.par][id1] += v * wd1;
+            float n2 = 0.0f;
+            if (!stall) {
+                g->plane[ch][g->d2.par][id2] += v * wd2;
+                n2 = update_cell(qb, pb, ib, S, gb);
+            }
+            const float n1 = update_cell(qa, pa, ia, S, ga);
+
+            const float wet = (wa * n1 + wb * n2) * g->gate;
+            const float aw = fabsf(wet);
+            peak = aw > peak ? aw : peak;
+            io[ch][i] = x * dry + wet;
+        }
+        if (peak > g->act_peak)
+            g->act_peak = peak;
+
+        ptr_step(&g->a, g->W, g->R);
+        ptr_step(&g->d1, g->W, g->R);
+        if (!stall) {
+            ptr_step(&g->b, g->W, g->R);
+            ptr_step(&g->d2, g->W, g->R);
+        }
+    }
+}
+
+===== nitro/nitro_core.h
+/* Nitro DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Nitro effect: four controls (FREQ, RES, SHAPE, DRIVE) on a four-stage
+ * filter cascade whose outputs are mixed into low-pass, band-pass, notch and high-pass shapes.
+ * Written from scratch as float DSP. It is not a bit-exact copy of the OP-1 fixed-point code and
+ * contains no firmware code or tables.
+ *
+ * One instance processes one stereo stream, or one mono stream. Every function is real-time safe.
+ */
+#ifndef NITRO_CORE_H
+#define NITRO_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NITRO_SHAPE_ROWS 12
+
+/* Control values, all normalized 0..1. */
+typedef struct {
+    float freq;
+    float res;
+    float shape;
+    float drive;
+    float mix;   /* wet/dry: 0 = dry input only, 1 = fully filtered (the OP-1 behaviour) */
+} nitro_params;
+
+/* OP-1 factory default (raw knob values 500, 0, 10500, 16000 out of 32767).
+ * FREQ, RES and DRIVE are the raw value over 32767. SHAPE is the position that lands on the same filter shape the
+ * factory value does (raw 10500 over 2048 is 5.13 steps into the shape table, and this table spans 11 steps over the
+ * full knob), so 5.127 / 11 = 0.46609. */
+#define NITRO_DEFAULT_FREQ 0.01526f
+#define NITRO_DEFAULT_RES 0.0f
+#define NITRO_DEFAULT_SHAPE 0.46609f
+#define NITRO_DEFAULT_DRIVE 0.48831f
+/* The OP-1 has no mix control, so the default is fully wet and leaves the original sound untouched. */
+#define NITRO_DEFAULT_MIX 1.0f
+
+typedef struct {
+    float s[4];  /* trapezoidal one-pole states of the four stages */
+    float env;   /* peak follower on the dry input */
+} nitro_channel;
+
+typedef struct {
+    float sr;
+    nitro_params target;
+    float s_freq, s_res, s_shape, s_drive, s_mix; /* smoothed controls */
+    float smooth_coef;
+    float env_decay;   /* per-sample decay of the peak follower */
+    float act_peak;    /* strongest follower value since the last nitro_take_activity() */
+    nitro_channel ch[2];
+} nitro_t;
+
+/* Cutoff in Hz for a normalized FREQ value (about 14 Hz to 16 kHz, exponential), and the inverse. */
+float nitro_freq_hz(float norm);
+float nitro_freq_to_norm(float hz);
+
+/* Name of the shape nearest to a normalized SHAPE value: LP 24, LP 18, LP 12, LP 6, THRU, HP 6+, NOTCH, BAND,
+ * HP 6, HP 12, HP 18, HP 24. The returned string is static. */
+const char *nitro_shape_name(float norm);
+
+void nitro_init(nitro_t *n, float sample_rate);
+void nitro_reset(nitro_t *n);
+void nitro_set_params(nitro_t *n, const nitro_params *params);
+
+/* Input level seen since the last call (0..1, a peak follower with about a 190 ms release), then cleared.
+ * For meters and animation only; it does not affect the audio. Call from the audio thread that runs nitro_process. */
+float nitro_take_activity(nitro_t *n);
+
+/* Process in place. right may be NULL for a mono stream. Left and right must be separate buffers. */
+void nitro_process(nitro_t *n, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== nitro/nitro_core.c
+#include "nitro_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979f
+
+#define FREQ_MIN_HZ 14.0f
+#define FREQ_MAX_HZ 16000.0f
+#define MAX_FB 4.4f /* a little past the 4.0 where a four-pole loop starts to ring on its own */
+#define SAT_T 0.75f /* soft ceiling is linear up to here */
+
+/* Mix of [input, stage 1, stage 2, stage 3, stage 4] for each shape. Plain combinations of the stage outputs:
+ * the binomial rows give the low-pass and high-pass slopes, 1 -2 2 is a notch, 0 1 -1 is a band-pass. */
+static const float SHAPES[NITRO_SHAPE_ROWS][5] = {
+    {0, 0, 0, 0, 1},     /* LP 24 */
+    {0, 0, 0, 1, 0},     /* LP 18 */
+    {0, 0, 1, 0, 0},     /* LP 12 */
+    {0, 1, 0, 0, 0},     /* LP 6 */
+    {1, 0, 0, 0, 0},     /* THRU */
+    {1, -3, 6, -4, 0},   /* HP 6+ */
+    {1, -2, 2, 0, 0},    /* NOTCH */
+    {0, 1, -1, 0, 0},    /* BAND */
+    {1, -1, 0, 0, 0},    /* HP 6 */
+    {1, -2, 1, 0, 0},    /* HP 12 */
+    {1, -3, 3, -1, 0},   /* HP 18 */
+    {1, -4, 6, -4, 1},   /* HP 24 */
+};
+
+static const char *const SHAPE_NAMES[NITRO_SHAPE_ROWS] = {"LP 24", "LP 18", "LP 12", "LP 6", "THRU", "HP 6+",
+                                                          "NOTCH", "BAND",  "HP 6",  "HP 12", "HP 18", "HP 24"};
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* Linear up to SAT_T, then a tanh knee that reaches 1.0 with matching slope. Output never exceeds 1.0. */
+static inline float soft_ceiling(float x)
+{
+    float a = fabsf(x);
+    if (a <= SAT_T)
+        return x;
+    float k = 1.0f - SAT_T;
+    float z = (a - SAT_T) / k;
+    z = z > 3.0f ? 3.0f : z; /* Pade tanh, input clamped to its accurate range */
+    float z2 = z * z;
+    float t = z * (27.0f + z2) / (27.0f + 9.0f * z2);
+    float y = SAT_T + k * t;
+    return x < 0.0f ? -y : y;
+}
+
+static inline float flush(float v)
+{
+    return fabsf(v) < 1e-20f ? 0.0f : v;
+}
+
+float nitro_freq_hz(float norm)
+{
+    return FREQ_MIN_HZ * powf(FREQ_MAX_HZ / FREQ_MIN_HZ, clampf(norm, 0.0f, 1.0f));
+}
+
+float nitro_freq_to_norm(float hz)
+{
+    return clampf(logf(hz / FREQ_MIN_HZ) / logf(FREQ_MAX_HZ / FREQ_MIN_HZ), 0.0f, 1.0f);
+}
+
+const char *nitro_shape_name(float norm)
+{
+    int i = (int)floorf(clampf(norm, 0.0f, 1.0f) * (float)(NITRO_SHAPE_ROWS - 1) + 0.5f);
+    return SHAPE_NAMES[i];
+}
+
+void nitro_reset(nitro_t *n)
+{
+    memset(n->ch, 0, sizeof n->ch);
+    n->s_freq = n->target.freq;
+    n->s_res = n->target.res;
+    n->s_shape = n->target.shape;
+    n->s_drive = n->target.drive;
+    n->s_mix = n->target.mix;
+    n->act_peak = 0.0f;
+}
+
+void nitro_init(nitro_t *n, float sample_rate)
+{
+    memset(n, 0, sizeof *n);
+    n->sr = sample_rate > 8000.0f ? sample_rate : 44100.0f;
+    n->target.freq = NITRO_DEFAULT_FREQ;
+    n->target.res = NITRO_DEFAULT_RES;
+    n->target.shape = NITRO_DEFAULT_SHAPE;
+    n->target.drive = NITRO_DEFAULT_DRIVE;
+    n->target.mix = NITRO_DEFAULT_MIX;
+    n->smooth_coef = 1.0f - expf(-1.0f / (0.005f * n->sr)); /* 5 ms */
+    n->env_decay = expf(-1.0f / (0.186f * n->sr));
+    nitro_reset(n);
+}
+
+void nitro_set_params(nitro_t *n, const nitro_params *p)
+{
+    n->target.freq = clampf(p->freq, 0.0f, 1.0f);
+    n->target.res = clampf(p->res, 0.0f, 1.0f);
+    n->target.shape = clampf(p->shape, 0.0f, 1.0f);
+    n->target.drive = clampf(p->drive, 0.0f, 1.0f);
+    n->target.mix = clampf(p->mix, 0.0f, 1.0f);
+}
+
+float nitro_take_activity(nitro_t *n)
+{
+    const float a = n->act_peak;
+    n->act_peak = 0.0f;
+    return a;
+}
+
+/* One sample through one channel. G is the trapezoidal one-pole gain g / (1 + g), fb the feedback amount from
+ * stage 4 to the input, in_gain the pre-filter gain (drive and resonance make-up), c the five-tap output mix. */
+static inline float run_channel(nitro_channel *c, float x, float G, float fb, float in_gain, const float *mix,
+                                float env_decay)
+{
+    const float ax = fabsf(x);
+    c->env = ax > c->env ? ax : c->env * env_decay;
+
+    const float a = 1.0f - G;
+    const float G2 = G * G;
+    const float G3 = G2 * G;
+    const float G4 = G2 * G2;
+
+    /* y4 = G^4 * u + rest, where rest comes from the stage states alone. Solving u = xd - fb * y4 for u gives the
+     * feedback loop without a one-sample delay, so it stays stable up to the cutoff limit. */
+    const float rest = a * (G3 * c->s[0] + G2 * c->s[1] + G * c->s[2] + c->s[3]);
+    const float xd = soft_ceiling(x * in_gain);
+    const float u = soft_ceiling((xd - fb * rest) / (1.0f + fb * G4));
+
+    float y[4];
+    float in = u;
+    for (int k = 0; k < 4; k++) {
+        const float v = (in - c->s[k]) * G;
+        y[k] = v + c->s[k];
+        c->s[k] = flush(y[k] + v);
+        in = y[k];
+    }
+    c->env = flush(c->env);
+
+    const float m = mix[0] * u + mix[1] * y[0] + mix[2] * y[1] + mix[3] * y[2] + mix[4] * y[3];
+    return soft_ceiling(m);
+}
+
+void nitro_process(nitro_t *n, float *left, float *right, int frames)
+{
+    const float sm = n->smooth_coef;
+    const int nch = right ? 2 : 1;
+    float *buf[2] = {left, right};
+
+    for (int i = 0; i < frames; i++) {
+        n->s_freq += sm * (n->target.freq - n->s_freq);
+        n->s_res += sm * (n->target.res - n->s_res);
+        n->s_shape += sm * (n->target.shape - n->s_shape);
+        n->s_drive += sm * (n->target.drive - n->s_drive);
+        n->s_mix += sm * (n->target.mix - n->s_mix);
+
+        float fc = nitro_freq_hz(n->s_freq);
+        const float fmax = 0.45f * n->sr;
+        fc = fc > fmax ? fmax : fc;
+        const float g = tanf(PI_F * fc / n->sr);
+        const float G = g / (1.0f + g);
+
+        /* SHAPE walks the table linearly, crossfading the two neighbouring rows. */
+        const float pos = n->s_shape * (float)(NITRO_SHAPE_ROWS - 1);
+        int r = (int)pos;
+        r = r > NITRO_SHAPE_ROWS - 2 ? NITRO_SHAPE_ROWS - 2 : r;
+        const float fr = pos - (float)r;
+        float mix[5];
+        for (int k = 0; k < 5; k++)
+            mix[k] = SHAPES[r][k] * (1.0f - fr) + SHAPES[r + 1][k] * fr;
+
+        /* DRIVE: 0 dB to +24 dB of gain into the soft ceiling, quadratic so the low half of the knob is gentle. */
+        const float d = n->s_drive;
+        const float drive_gain = powf(10.0f, 1.2f * d * d);
+
+        const float res = n->s_res;
+        for (int c = 0; c < nch; c++) {
+            /* Feedback grows with RES squared and a little with DRIVE, and the louder the input the more it adds.
+             * RES at 1 with DRIVE at 1 reaches the point where the loop rings on its own; below that it needs signal. */
+            const float fb = MAX_FB * clampf(res * res * (0.8f + 0.2f * d) + 0.2f * res * n->ch[c].env, 0.0f, 1.0f);
+            /* Partial make-up for the bass the feedback takes away. */
+            const float in_gain = drive_gain * (1.0f + 0.35f * fb);
+            /* MIX blends the untouched input with the filtered signal. The filter always runs, so its state stays
+             * continuous while MIX moves. At MIX 1 this is exactly the wet signal, at MIX 0 exactly the input. */
+            const float dry = buf[c][i];
+            const float wet = run_channel(&n->ch[c], dry, G, fb, in_gain, mix, n->env_decay);
+            buf[c][i] = dry * (1.0f - n->s_mix) + wet * n->s_mix;
+            if (n->ch[c].env > n->act_peak)
+                n->act_peak = n->ch[c].env;
+        }
+    }
+}
+
+===== phone/phone_core.h
+/* Phone DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Phone effect: four controls (TONE, PHONIC, BAUD, TELEMATIC). The input is chopped into
+ * fragments of whole waveform cycles, the newest fragment is looped a few times at a different playback rate, and
+ * the result is gated by the input level and mixed back over the dry signal. Written from scratch as float DSP. It
+ * is not a bit-exact copy of the OP-1 fixed-point code and contains no firmware code or tables.
+ *
+ * One instance processes one stereo stream. Every function is real-time safe.
+ */
+#ifndef PHONE_CORE_H
+#define PHONE_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PHONE_MAX_CYCLES 15
+#define PHONE_MAX_REPEATS 31
+#define PHONE_MAX_SR 192000.0f
+/* Longest fragment is PHONE_MAX_CYCLES cycles of a 60 Hz wave, so 0.25 s. Sized for PHONE_MAX_SR. */
+#define PHONE_BUF_FRAMES 48128
+#define PHONE_TAPS 8
+#define PHONE_PHASES 64
+
+/* Control values. tone and telematic are normalized 0..1. phonic is 1..PHONE_MAX_CYCLES, baud is 1..PHONE_MAX_REPEATS. */
+typedef struct {
+    float tone;
+    int phonic;
+    int baud;
+    float telematic;
+} phone_params;
+
+/* OP-1 factory default (raw knob values 8000, 8000, 8000, 16000 out of 32767). The raw value of PHONIC is shifted
+ * right by 11 and the raw value of BAUD by 10 in the firmware, which gives 3 and 7. */
+#define PHONE_DEFAULT_TONE 0.2441f
+#define PHONE_DEFAULT_PHONIC 3
+#define PHONE_DEFAULT_BAUD 7
+#define PHONE_DEFAULT_TELEMATIC 0.4883f
+
+typedef struct {
+    float sr;
+    phone_params target;
+
+    /* smoothed controls: playback rate in log2 units, and the mix */
+    float s_log2_ratio, t_log2_ratio, s_mix;
+    float smooth_coef;
+    float ratio, aa; /* playback rate and anti-alias coefficient for s_log2_ratio, recomputed when it moves */
+    int ratio_valid;
+
+    /* input conditioning and level follower */
+    float dc_a, env_a;
+    float dc_lp[2];
+    float env;
+
+    /* fragment capture */
+    int min_len, max_len;
+    float cyc_len; /* samples in 1/60 s */
+    int armed;  /* the signal has been below -threshold since the last counted crossing */
+    int synced; /* capture is running and its first sample is a crossing */
+    int wbuf, spare, ready;
+    int wpos, cycles;
+
+    /* playback */
+    int rbuf, rpos, reps;
+    int len[3];
+    float phase;
+    int head;
+    float ring[2][PHONE_TAPS];
+    float lp1[2], lp2[2];
+
+    /* meters for animation only */
+    float act_peak;
+    int swaps;
+
+    float table[PHONE_PHASES + 1][PHONE_TAPS];
+    float buf[3][2][PHONE_BUF_FRAMES];
+} phone_t;
+
+/* Playback rate for a normalized TONE value: 16 * v^2, clamped to 1/16..16. Unity is at v = 0.25. */
+float phone_tone_ratio(float norm);
+/* The same rate in semitones. */
+float phone_tone_semitones(float norm);
+
+void phone_init(phone_t *p, float sample_rate);
+void phone_reset(phone_t *p);
+void phone_set_params(phone_t *p, const phone_params *params);
+
+/* Level of the loop gate (0..1) seen since the last call, then cleared. For meters and animation only; it does not
+ * affect the audio. Call from the audio thread that runs phone_process. */
+float phone_take_activity(phone_t *p);
+/* Number of times playback moved on to a newer fragment since the last call, then cleared. Same rules. */
+int phone_take_swaps(phone_t *p);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels. */
+void phone_process(phone_t *p, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== phone/phone_core.c
+#include "phone_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979f
+
+/* A crossing is a rise through +CROSS_T after the signal has been below -CROSS_T. About -60 dBFS. */
+#define CROSS_T 0.001f
+/* The level follower reaches full scale for a mono level of 1/GATE_GAIN, about -48 dBFS. */
+#define GATE_GAIN 256.0f
+/* Wet soft ceiling: linear up to CEIL_T, then a tanh knee that reaches 1.0 with matching slope. */
+#define CEIL_T 0.8f
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static inline float flush(float v)
+{
+    return fabsf(v) < 1e-20f ? 0.0f : v;
+}
+
+static inline float soft_ceiling(float x)
+{
+    float a = fabsf(x);
+    if (a <= CEIL_T)
+        return x;
+    float k = 1.0f - CEIL_T;
+    float z = (a - CEIL_T) / k;
+    /* Pade tanh, input clamped to its accurate range */
+    z = z > 3.0f ? 3.0f : z;
+    float z2 = z * z;
+    float t = z * (27.0f + z2) / (27.0f + 9.0f * z2);
+    float y = CEIL_T + k * t;
+    return x < 0.0f ? -y : y;
+}
+
+float phone_tone_ratio(float norm)
+{
+    float v = clampf(norm, 0.0f, 1.0f);
+    return clampf(16.0f * v * v, 1.0f / 16.0f, 16.0f);
+}
+
+float phone_tone_semitones(float norm)
+{
+    return 12.0f * log2f(phone_tone_ratio(norm));
+}
+
+/* Windowed-sinc interpolation table. Row i is the 8 tap weights for an output point i/PHONE_PHASES of the way from tap 3
+ * to tap 4. Each row is normalized to sum to 1 so a constant signal stays constant. */
+static void build_table(phone_t *p)
+{
+    for (int i = 0; i <= PHONE_PHASES; i++) {
+        const float phi = (float)i / (float)PHONE_PHASES;
+        float sum = 0.0f;
+        for (int j = 0; j < PHONE_TAPS; j++) {
+            const float d = (float)(j - 3) - phi;
+            const float s = fabsf(d) < 1e-6f ? 1.0f : sinf(PI_F * d) / (PI_F * d);
+            const float w = 0.42f + 0.5f * cosf(PI_F * d / 4.0f) + 0.08f * cosf(PI_F * d / 2.0f);
+            p->table[i][j] = s * w;
+            sum += s * w;
+        }
+        for (int j = 0; j < PHONE_TAPS; j++)
+            p->table[i][j] /= sum;
+    }
+}
+
+void phone_reset(phone_t *p)
+{
+    memset(p->buf, 0, sizeof p->buf);
+    memset(p->ring, 0, sizeof p->ring);
+    memset(p->dc_lp, 0, sizeof p->dc_lp);
+    memset(p->lp1, 0, sizeof p->lp1);
+    memset(p->lp2, 0, sizeof p->lp2);
+    p->s_log2_ratio = p->t_log2_ratio;
+    p->s_mix = p->target.telematic;
+    p->ratio_valid = 0;
+    p->env = 0.0f;
+    p->armed = 0;
+    p->synced = 0;
+    p->wbuf = 2;
+    p->spare = 1;
+    p->rbuf = 0;
+    p->ready = 0;
+    p->wpos = 0;
+    p->cycles = 0;
+    p->rpos = 0;
+    p->reps = 0;
+    for (int b = 0; b < 3; b++)
+        p->len[b] = p->min_len;
+    p->phase = 0.0f;
+    p->head = 0;
+    p->act_peak = 0.0f;
+    p->swaps = 0;
+}
+
+void phone_init(phone_t *p, float sample_rate)
+{
+    memset(p, 0, sizeof *p);
+    p->sr = sample_rate > 8000.0f ? (sample_rate > PHONE_MAX_SR ? PHONE_MAX_SR : sample_rate) : 44100.0f;
+    p->target.tone = PHONE_DEFAULT_TONE;
+    p->target.phonic = PHONE_DEFAULT_PHONIC;
+    p->target.baud = PHONE_DEFAULT_BAUD;
+    p->target.telematic = PHONE_DEFAULT_TELEMATIC;
+
+    p->smooth_coef = 1.0f - expf(-1.0f / (0.006f * p->sr));
+    p->dc_a = 1.0f - expf(-2.0f * PI_F * 20.0f / p->sr);
+    p->env_a = 1.0f - expf(-1.0f / (0.0099f * p->sr));
+    p->cyc_len = p->sr / 60.0f;
+    /* The shortest fragment is about 2.9 ms (128 samples at 44.1 kHz). */
+    p->min_len = (int)(128.0f * p->sr / 44100.0f + 0.5f);
+    if (p->min_len < 16)
+        p->min_len = 16;
+    build_table(p);
+    phone_set_params(p, &p->target);
+    phone_reset(p);
+}
+
+void phone_set_params(phone_t *p, const phone_params *params)
+{
+    p->target.tone = clampf(params->tone, 0.0f, 1.0f);
+    p->target.telematic = clampf(params->telematic, 0.0f, 1.0f);
+    int c = params->phonic;
+    p->target.phonic = c < 1 ? 1 : (c > PHONE_MAX_CYCLES ? PHONE_MAX_CYCLES : c);
+    int b = params->baud;
+    p->target.baud = b < 1 ? 1 : (b > PHONE_MAX_REPEATS ? PHONE_MAX_REPEATS : b);
+    p->t_log2_ratio = log2f(phone_tone_ratio(p->target.tone));
+
+    int m = (int)((float)p->target.phonic * p->cyc_len + 0.5f);
+    if (m > PHONE_BUF_FRAMES)
+        m = PHONE_BUF_FRAMES;
+    if (m <= p->min_len)
+        m = p->min_len + 1;
+    p->max_len = m;
+}
+
+float phone_take_activity(phone_t *p)
+{
+    const float a = p->act_peak;
+    p->act_peak = 0.0f;
+    return a;
+}
+
+int phone_take_swaps(phone_t *p)
+{
+    const int n = p->swaps;
+    p->swaps = 0;
+    return n;
+}
+
+/* Read one source sample from the looping fragment, low-pass it for the current rate, and push it into the ring. */
+static void pull(phone_t *p, float aa)
+{
+    const int b = p->rbuf;
+    const float s[2] = {p->buf[b][0][p->rpos], p->buf[b][1][p->rpos]};
+    p->rpos++;
+    if (p->rpos >= p->len[b]) {
+        p->rpos = 0;
+        p->reps++;
+        if (p->ready && p->reps >= p->target.baud) {
+            p->rbuf = p->spare;
+            p->spare = b;
+            p->ready = 0;
+            p->reps = 0;
+            p->swaps++;
+        }
+    }
+    for (int c = 0; c < 2; c++) {
+        p->lp1[c] += aa * (s[c] - p->lp1[c]);
+        p->lp2[c] += aa * (p->lp1[c] - p->lp2[c]);
+        p->lp1[c] = flush(p->lp1[c]);
+        p->lp2[c] = flush(p->lp2[c]);
+        p->ring[c][p->head] = p->lp2[c];
+    }
+    p->head = (p->head + 1) & (PHONE_TAPS - 1);
+}
+
+void phone_process(phone_t *p, float *left, float *right, int frames)
+{
+    const float sm = p->smooth_coef;
+
+    for (int i = 0; i < frames; i++) {
+        /* control smoothing, snapped to the target once it is close so a fully dry setting is reached exactly */
+        float d = p->t_log2_ratio - p->s_log2_ratio;
+        if (fabsf(d) < 1e-5f) {
+            if (p->s_log2_ratio != p->t_log2_ratio) {
+                p->s_log2_ratio = p->t_log2_ratio;
+                p->ratio_valid = 0;
+            }
+        } else {
+            p->s_log2_ratio += sm * d;
+            p->ratio_valid = 0;
+        }
+        d = p->target.telematic - p->s_mix;
+        p->s_mix = fabsf(d) < 1e-5f ? p->target.telematic : p->s_mix + sm * d;
+        if (!p->ratio_valid) {
+            p->ratio = exp2f(p->s_log2_ratio);
+            /* Above unity rate the source is low-passed at 0.45 / rate cycles per source sample. One-pole
+             * x / (1 + x) form of the coefficient, no exp needed. */
+            const float x = 2.0f * PI_F * 0.45f / (p->ratio > 1.0f ? p->ratio : 1.0f);
+            p->aa = x / (1.0f + x);
+            p->ratio_valid = 1;
+        }
+
+        const float xl = left[i];
+        const float xr = right[i];
+
+        /* High-pass at 20 Hz so DC does not stop the crossing detector, and so loops carry no offset. */
+        float hl = xl, hr = xr;
+        if (!(hl > -1e4f && hl < 1e4f))
+            hl = 0.0f;
+        if (!(hr > -1e4f && hr < 1e4f))
+            hr = 0.0f;
+        p->dc_lp[0] += p->dc_a * (hl - p->dc_lp[0]);
+        p->dc_lp[1] += p->dc_a * (hr - p->dc_lp[1]);
+        p->dc_lp[0] = flush(p->dc_lp[0]);
+        p->dc_lp[1] = flush(p->dc_lp[1]);
+        hl -= p->dc_lp[0];
+        hr -= p->dc_lp[1];
+        const float m = 0.5f * (hl + hr);
+
+        /* level follower, about 10 ms; it gates the loop so the last fragment does not ring on after the input stops */
+        float tgt = GATE_GAIN * fabsf(m);
+        tgt = tgt > 1.0f ? 1.0f : tgt;
+        p->env = flush(p->env + p->env_a * (tgt - p->env));
+        if (p->env > p->act_peak)
+            p->act_peak = p->env;
+
+        /* fragment capture */
+        int crossing = 0;
+        if (m < -CROSS_T) {
+            p->armed = 1;
+        } else if (m > CROSS_T && p->armed) {
+            p->armed = 0;
+            crossing = 1;
+        }
+        if (!p->synced && crossing) {
+            p->synced = 1;
+            p->wpos = 0;
+            p->cycles = 0;
+        }
+        if (p->synced) {
+            if (crossing && p->wpos >= p->min_len) {
+                p->cycles++;
+                if (p->cycles >= p->target.phonic) {
+                    p->len[p->wbuf] = p->wpos;
+                    const int t = p->wbuf;
+                    p->wbuf = p->spare;
+                    p->spare = t;
+                    p->ready = 1;
+                    p->wpos = 0;
+                    p->cycles = 0;
+                }
+            }
+            if (p->wpos >= p->max_len) {
+                /* no crossing found in time: drop the partial fragment and wait for the next crossing */
+                p->synced = 0;
+                p->wpos = 0;
+                p->cycles = 0;
+            } else {
+                p->buf[p->wbuf][0][p->wpos] = hl;
+                p->buf[p->wbuf][1][p->wpos] = hr;
+                p->wpos++;
+            }
+        }
+
+        /* playback at the smoothed rate */
+        p->phase += p->ratio;
+        while (p->phase >= 1.0f) {
+            p->phase -= 1.0f;
+            pull(p, p->aa);
+        }
+
+        if (p->target.telematic <= 0.0f && p->s_mix <= 0.0f)
+            continue; /* fully dry, leave the buffers untouched */
+
+        const float pos = p->phase * (float)PHONE_PHASES;
+        int idx = (int)pos;
+        if (idx > PHONE_PHASES - 1)
+            idx = PHONE_PHASES - 1;
+        const float fr = pos - (float)idx;
+        float wet[2];
+        for (int c = 0; c < 2; c++) {
+            float acc = 0.0f;
+            for (int j = 0; j < PHONE_TAPS; j++) {
+                const float w = p->table[idx][j] + fr * (p->table[idx + 1][j] - p->table[idx][j]);
+                acc += p->ring[c][(p->head + j) & (PHONE_TAPS - 1)] * w;
+            }
+            wet[c] = flush(soft_ceiling(acc * p->env));
+        }
+
+        const float mix = p->s_mix;
+        left[i] = xl * (1.0f - mix) + wet[0] * mix;
+        right[i] = xr * (1.0f - mix) + wet[1] * mix;
+    }
+}
+
+===== punch/punch_core.h
+/* Punch DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Punch effect: four controls (FREQ, PUNCH, ROUNDS, POWER) and a
+ * cascade of transient-emphasis rounds. Written from scratch as float DSP. It is not a
+ * bit-exact copy of the OP-1 fixed-point code and contains no firmware code or tables.
+ *
+ * One instance processes one stereo stream. Every function is real-time safe.
+ */
+#ifndef PUNCH_CORE_H
+#define PUNCH_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PUNCH_MAX_ROUNDS 24
+
+/* Control values. freq, punch and power are normalized 0..1. rounds is 1..PUNCH_MAX_ROUNDS. */
+typedef struct {
+    float freq;
+    float punch;
+    int rounds;
+    float power;
+} punch_params;
+
+/* OP-1 factory default (raw knob values 6000, 15000, 20000, 28000 out of 32767). */
+#define PUNCH_DEFAULT_FREQ 0.183f
+#define PUNCH_DEFAULT_PUNCH 0.458f
+#define PUNCH_DEFAULT_ROUNDS 19
+#define PUNCH_DEFAULT_POWER 0.855f
+
+typedef struct {
+    float lp;   /* sidechain low-pass state */
+    float ef;   /* fast envelope */
+    float es;   /* slow envelope */
+    float w;    /* smoothed round enable weight, 0..1 */
+} punch_round;
+
+typedef struct {
+    float sr;
+    punch_params target;
+    /* smoothed controls */
+    float s_freq, s_punch, s_power;
+    float smooth_coef;
+    float w_sum; /* smoothed count of active rounds, used to split PUNCH between them */
+    float act_peak; /* strongest transient seen by round 0 since the last punch_take_activity() */
+    /* per-round constants */
+    float af[PUNCH_MAX_ROUNDS], rf[PUNCH_MAX_ROUNDS];
+    float as[PUNCH_MAX_ROUNDS], rs[PUNCH_MAX_ROUNDS];
+    punch_round round[PUNCH_MAX_ROUNDS];
+} punch_t;
+
+/* Map a normalized 0..1 value to a round count 1..PUNCH_MAX_ROUNDS and back. */
+int punch_rounds_from_norm(float v);
+float punch_rounds_to_norm(int rounds);
+
+/* Sidechain corner frequency in Hz for a normalized FREQ value. */
+float punch_freq_hz(float norm);
+
+void punch_init(punch_t *p, float sample_rate);
+void punch_reset(punch_t *p);
+void punch_set_params(punch_t *p, const punch_params *params);
+
+/* Transient strength (0..3, about 1 for a clear hit) seen since the last call, then cleared. For meters and
+ * animation only; it does not affect the audio. Call from the audio thread that runs punch_process. */
+float punch_take_activity(punch_t *p);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels. */
+void punch_process(punch_t *p, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== punch/punch_core.c
+#include "punch_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265358979f
+
+/* Soft ceiling. Linear up to SAT_T, then a tanh knee that reaches 1.0 with matching slope. */
+#define SAT_T 0.75f
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static inline float soft_ceiling(float x)
+{
+    float a = fabsf(x);
+    if (a <= SAT_T)
+        return x;
+    float k = 1.0f - SAT_T;
+    float z = (a - SAT_T) / k;
+    /* Pade tanh, input clamped to its accurate range */
+    z = z > 3.0f ? 3.0f : z;
+    float z2 = z * z;
+    float t = z * (27.0f + z2) / (27.0f + 9.0f * z2);
+    float y = SAT_T + k * t;
+    return x < 0.0f ? -y : y;
+}
+
+static inline float flush(float v)
+{
+    return fabsf(v) < 1e-20f ? 0.0f : v;
+}
+
+int punch_rounds_from_norm(float v)
+{
+    int r = 1 + (int)floorf(clampf(v, 0.0f, 1.0f) * (float)(PUNCH_MAX_ROUNDS - 1) + 0.5f);
+    return r < 1 ? 1 : (r > PUNCH_MAX_ROUNDS ? PUNCH_MAX_ROUNDS : r);
+}
+
+float punch_rounds_to_norm(int rounds)
+{
+    int r = rounds < 1 ? 1 : (rounds > PUNCH_MAX_ROUNDS ? PUNCH_MAX_ROUNDS : rounds);
+    return (float)(r - 1) / (float)(PUNCH_MAX_ROUNDS - 1);
+}
+
+float punch_freq_hz(float norm)
+{
+    return 30.0f * exp2f(clampf(norm, 0.0f, 1.0f) * 8.0f);
+}
+
+static float one_pole_coef(float tau_seconds, float sr)
+{
+    return 1.0f - expf(-1.0f / (tau_seconds * sr));
+}
+
+void punch_reset(punch_t *p)
+{
+    memset(p->round, 0, sizeof p->round);
+    p->s_freq = p->target.freq;
+    p->s_punch = p->target.punch;
+    p->s_power = p->target.power;
+    p->w_sum = 0.0f;
+    p->act_peak = 0.0f;
+    for (int r = 0; r < PUNCH_MAX_ROUNDS; r++) {
+        p->round[r].w = r < p->target.rounds ? 1.0f : 0.0f;
+        p->w_sum += p->round[r].w;
+    }
+}
+
+void punch_init(punch_t *p, float sample_rate)
+{
+    memset(p, 0, sizeof *p);
+    p->sr = sample_rate > 8000.0f ? sample_rate : 44100.0f;
+    p->target.freq = PUNCH_DEFAULT_FREQ;
+    p->target.punch = PUNCH_DEFAULT_PUNCH;
+    p->target.rounds = PUNCH_DEFAULT_ROUNDS;
+    p->target.power = PUNCH_DEFAULT_POWER;
+    p->smooth_coef = one_pole_coef(0.005f, p->sr);
+
+    /* Each round looks at a longer time scale than the one before it. Round 0 catches
+     * sharp clicks (0.3 ms attack window), round 23 catches slow swells (about 16 ms). */
+    for (int r = 0; r < PUNCH_MAX_ROUNDS; r++) {
+        float scale = powf(1.18f, (float)r);
+        p->af[r] = one_pole_coef(0.0003f * scale, p->sr);
+        p->rf[r] = one_pole_coef(0.0030f * scale, p->sr);
+        p->as[r] = one_pole_coef(0.0060f * scale, p->sr);
+        p->rs[r] = one_pole_coef(0.0600f * scale, p->sr);
+    }
+    punch_reset(p);
+}
+
+void punch_set_params(punch_t *p, const punch_params *params)
+{
+    p->target.freq = clampf(params->freq, 0.0f, 1.0f);
+    p->target.punch = clampf(params->punch, 0.0f, 1.0f);
+    p->target.power = clampf(params->power, 0.0f, 1.0f);
+    int r = params->rounds;
+    p->target.rounds = r < 1 ? 1 : (r > PUNCH_MAX_ROUNDS ? PUNCH_MAX_ROUNDS : r);
+}
+
+float punch_take_activity(punch_t *p)
+{
+    const float a = p->act_peak;
+    p->act_peak = 0.0f;
+    return a;
+}
+
+void punch_process(punch_t *p, float *left, float *right, int frames)
+{
+    const float sm = p->smooth_coef;
+    const float w_coef = sm;
+    const int rounds = p->target.rounds;
+
+    for (int i = 0; i < frames; i++) {
+        p->s_freq += sm * (p->target.freq - p->s_freq);
+        p->s_punch += sm * (p->target.punch - p->s_punch);
+        p->s_power += sm * (p->target.power - p->s_power);
+
+        const float dry_l = left[i];
+        const float dry_r = right[i];
+        const float power = p->s_power;
+
+        if (power <= 0.0f && p->target.power <= 0.0f)
+            continue; /* fully dry, leave the buffer untouched */
+
+        const float a_lp = 1.0f - expf(-2.0f * PI_F * punch_freq_hz(p->s_freq) / p->sr);
+        /* PUNCH sets how hard a detected transient is pushed. The push is split evenly
+         * across the active rounds, so the cascade multiplies to roughly the same total
+         * boost (up to about +13 dB at full PUNCH) whatever ROUNDS is. */
+        const float per_round = p->s_punch * 0.5f / (p->w_sum < 1.0f ? 1.0f : p->w_sum);
+        float w_sum = 0.0f;
+
+        const float drive = 1.0f + 0.7f * power;
+        float l = dry_l * drive;
+        float r = dry_r * drive;
+
+        for (int k = 0; k < PUNCH_MAX_ROUNDS; k++) {
+            punch_round *rd = &p->round[k];
+            const float w_target = k < rounds ? 1.0f : 0.0f;
+            rd->w += w_coef * (w_target - rd->w);
+            if (rd->w < 1e-4f && w_target == 0.0f) {
+                rd->w = 0.0f;
+                continue;
+            }
+
+            const float m = 0.5f * (l + r);
+            rd->lp += a_lp * (m - rd->lp);
+            const float x = fabsf(m - rd->lp);
+
+            rd->ef += (x > rd->ef ? p->af[k] : p->rf[k]) * (x - rd->ef);
+            rd->es += (x > rd->es ? p->as[k] : p->rs[k]) * (x - rd->es);
+            rd->lp = flush(rd->lp);
+            rd->ef = flush(rd->ef);
+            rd->es = flush(rd->es);
+
+            /* relative transient strength, with a floor so the noise floor is not boosted */
+            float t = (rd->ef - rd->es) / (rd->es + 0.01f);
+            t = clampf(t, 0.0f, 3.0f);
+
+            if (k == 0 && t * rd->w > p->act_peak)
+                p->act_peak = t * rd->w;
+
+            w_sum += rd->w;
+            const float g = 1.0f + rd->w * per_round * t;
+            l = soft_ceiling(l * g);
+            r = soft_ceiling(r * g);
+        }
+
+        p->w_sum = w_sum;
+        left[i] = dry_l * (1.0f - power) + l * power;
+        right[i] = dry_r * (1.0f - power) + r * power;
+    }
+}
+
+===== spring/spring_core.h
+/* Spring DSP core. Portable C99, no allocation, no dependencies beyond libm.
+ *
+ * A new take on the OP-1 Spring effect: four controls (TONE, TURNS, DAMP, LEVEL) driving three
+ * coupled spring loops. Each loop is a chain of dispersive all-pass sections (the chirp) plus a
+ * delay line, with a low-pass and a loss in the feedback path. Written from scratch as float DSP.
+ * It is not a bit-exact copy of the OP-1 fixed-point code and contains no firmware code or tables.
+ *
+ * One instance processes one stereo stream. Every function is real-time safe.
+ */
+#ifndef SPRING_CORE_H
+#define SPRING_CORE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SPRING_COUNT 3          /* springs in the tank */
+#define SPRING_STAGES 32        /* dispersive all-pass sections per spring */
+#define SPRING_MAX_M 18         /* largest all-pass stretch, enough for 192 kHz */
+#define SPRING_MAX_DELAY 8600   /* largest delay line in samples, enough for 192 kHz */
+#define SPRING_MIN_SR 8000.0f
+#define SPRING_MAX_SR 192000.0f
+
+/* Control values, all normalized 0..1. */
+typedef struct {
+    float tone;   /* brightness of the trail: loop low-pass corner */
+    float turns;  /* how dispersive the springs are: strength of the chirp */
+    float damp;   /* how fast the tail dies (cubic: most of the range is long tails) */
+    float level;  /* how hard the springs are driven (squared); the dry signal always passes at unity */
+} spring_params;
+
+/* OP-1 factory default (raw knob values 8000, 15000, 2000, 20000 out of 32767). */
+#define SPRING_DEFAULT_TONE 0.244f
+#define SPRING_DEFAULT_TURNS 0.458f
+#define SPRING_DEFAULT_DAMP 0.061f
+#define SPRING_DEFAULT_LEVEL 0.610f
+
+/* One dispersive chain: SPRING_STAGES stretched all-pass sections H(z) = (a + z^-M) / (1 + a z^-M).
+ * Exposed so the tests can measure the chirp directly. */
+typedef struct {
+    float st[SPRING_STAGES * SPRING_MAX_M];
+    int m;
+    int pos;
+} spring_disp;
+
+void spring_disp_init(spring_disp *d, int m);
+/* One sample through the chain. a is the section coefficient, |a| < 1. */
+float spring_disp_step(spring_disp *d, float x, float a);
+/* The same for SPRING_COUNT chains at once, d[0..2], x[0..2] in and y[0..2] out. The chains do not depend on each
+ * other, so running them side by side lets the CPU overlap them. Gives exactly the same samples as three calls
+ * to spring_disp_step. x and y may be the same array. */
+void spring_disp_step3(spring_disp *d, const float *x, float *y, float a);
+
+typedef struct {
+    float sr;
+    spring_params target;
+    float s_tone, s_turns, s_damp, s_level; /* smoothed controls */
+    float smooth_coef;
+    int ctl_count; /* samples until the next coefficient update */
+    int m;         /* all-pass stretch in samples */
+
+    /* derived coefficients, refreshed every SPRING_CTL_PERIOD samples */
+    float a;                      /* section coefficient, negative */
+    float lp_k;                   /* loop low-pass coefficient */
+    float gain[SPRING_COUNT];     /* loop gain per spring (sets the decay time) */
+    float send_gain;
+
+    int delay[SPRING_COUNT];
+    int wpos[SPRING_COUNT];
+    float line[SPRING_COUNT][SPRING_MAX_DELAY];
+    spring_disp disp[SPRING_COUNT];
+
+    float fb[SPRING_COUNT];       /* feedback sample waiting to enter each spring */
+    float lp[SPRING_COUNT];       /* loop low-pass state */
+    float dc_x[SPRING_COUNT], dc_y[SPRING_COUNT]; /* loop DC blocker state */
+    float dc_r;
+    float in_hp;                  /* send high-pass state */
+    float in_hp_k;
+    float flip;                   /* alternating noise floor, keeps the tank out of denormals */
+
+    float tail;                   /* decaying peak of the tank output, for the bypass gate */
+    float act_peak;               /* strongest tank output since the last spring_take_activity() */
+} spring_t;
+
+/* Normalized value to loop low-pass corner in Hz, and to the decay time (RT60, seconds) of the bass. */
+float spring_tone_hz(float norm);
+float spring_rt60(float damp);
+
+void spring_init(spring_t *s, float sample_rate);
+void spring_reset(spring_t *s);
+void spring_set_params(spring_t *s, const spring_params *params);
+
+/* Tank output level (0 to about 1) seen since the last call, then cleared. For meters and animation only; it does
+ * not affect the audio. Call from the audio thread that runs spring_process. */
+float spring_take_activity(spring_t *s);
+
+/* Process in place. Needs two separate buffers; the same pointer must not be passed for both channels.
+ * The tank is fed by the mono sum and the wet signal is added to the dry one. With LEVEL at 0 and an
+ * empty tank the buffers are left bit-identical. */
+void spring_process(spring_t *s, float *left, float *right, int frames);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+===== spring/spring_core.c
+#include "spring_core.h"
+
+#include <math.h>
+#include <string.h>
+
+#if SPRING_COUNT != 3
+#error spring_disp_step3 and the output mix are written for three springs
+#endif
+
+#define PI_F 3.14159265358979f
+#define CTL_PERIOD 16       /* samples between coefficient updates */
+#define SEND_SCALE 0.90f    /* LEVEL^2 times this is the gain into the tank */
+#define COUPLE_SELF 0.84f   /* each spring feeds back mostly itself... */
+#define COUPLE_NEXT 0.16f   /* ...and a little of the next one. The sum is 1.0, so the matrix cannot add energy. */
+#define NOISE_FLOOR 1e-24f  /* alternating-sign offset that keeps every tank state far above the denormal range */
+
+/* Delay line lengths in samples at 44.1 kHz. Different primes-ish so the three springs do not line up. */
+static const float BASE_DELAY[SPRING_COUNT] = {1103.0f, 1459.0f, 1951.0f};
+
+static inline float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+float spring_tone_hz(float norm)
+{
+    return 1200.0f * powf(7.5f, clampf(norm, 0.0f, 1.0f));
+}
+
+float spring_rt60(float damp)
+{
+    const float d = clampf(damp, 0.0f, 1.0f);
+    return 0.45f / (d * d * d + 0.1f);
+}
+
+void spring_disp_init(spring_disp *d, int m)
+{
+    memset(d, 0, sizeof *d);
+    d->m = m < 1 ? 1 : (m > SPRING_MAX_M ? SPRING_MAX_M : m);
+}
+
+float spring_disp_step(spring_disp *d, float x, float a)
+{
+    const int m = d->m;
+    float *p = d->st + d->pos;
+    for (int s = 0; s < SPRING_STAGES; s++, p += m) {
+        const float wd = *p;      /* w[n-M] */
+        const float w = x - a * wd;
+        *p = w;
+        x = a * w + wd;
+    }
+    if (++d->pos >= m)
+        d->pos = 0;
+    return x;
+}
+
+void spring_disp_step3(spring_disp *d, const float *x, float *y, float a)
+{
+    const int m = d[0].m;
+    float *p0 = d[0].st + d[0].pos;
+    float *p1 = d[1].st + d[1].pos;
+    float *p2 = d[2].st + d[2].pos;
+    float x0 = x[0], x1 = x[1], x2 = x[2];
+    for (int s = 0; s < SPRING_STAGES; s++, p0 += m, p1 += m, p2 += m) {
+        const float wd0 = *p0, wd1 = *p1, wd2 = *p2;
+        const float w0 = x0 - a * wd0, w1 = x1 - a * wd1, w2 = x2 - a * wd2;
+        *p0 = w0;
+        *p1 = w1;
+        *p2 = w2;
+        x0 = a * w0 + wd0;
+        x1 = a * w1 + wd1;
+        x2 = a * w2 + wd2;
+    }
+    for (int i = 0; i < 3; i++)
+        if (++d[i].pos >= d[i].m)
+            d[i].pos = 0;
+    y[0] = x0;
+    y[1] = x1;
+    y[2] = x2;
+}
+
+static void update_coefs(spring_t *s)
+{
+    const float sr = s->sr;
+    s->a = -(0.2f + 0.6f * s->s_turns);
+
+    float fc = spring_tone_hz(s->s_tone);
+    if (fc > 0.45f * sr)
+        fc = 0.45f * sr;
+    s->lp_k = 1.0f - expf(-2.0f * PI_F * fc / sr);
+
+    /* Gain per trip around a spring so the bass decays by 60 dB in RT60 seconds. A trip is the delay line
+     * plus the average group delay of the chain, which is M samples per section whatever the coefficient. */
+    const float rt60 = spring_rt60(s->s_damp);
+    for (int i = 0; i < SPRING_COUNT; i++) {
+        const float trip = ((float)s->delay[i] + (float)(SPRING_STAGES * s->m)) / sr;
+        s->gain[i] = expf(-6.9078f * trip / rt60);
+    }
+
+    const float lv = s->s_level;
+    s->send_gain = SEND_SCALE * lv * lv;
+}
+
+void spring_reset(spring_t *s)
+{
+    memset(s->line, 0, sizeof s->line);
+    for (int i = 0; i < SPRING_COUNT; i++) {
+        spring_disp_init(&s->disp[i], s->m);
+        s->wpos[i] = 0;
+        s->fb[i] = 0.0f;
+        s->lp[i] = 0.0f;
+        s->dc_x[i] = 0.0f;
+        s->dc_y[i] = 0.0f;
+    }
+    s->in_hp = 0.0f;
+    s->flip = NOISE_FLOOR;
+    s->tail = 0.0f;
+    s->act_peak = 0.0f;
+    s->s_tone = s->target.tone;
+    s->s_turns = s->target.turns;
+    s->s_damp = s->target.damp;
+    s->s_level = s->target.level;
+    s->ctl_count = CTL_PERIOD;
+    update_coefs(s);
+}
+
+void spring_init(spring_t *s, float sample_rate)
+{
+    memset(s, 0, sizeof *s);
+    s->sr = clampf(sample_rate, SPRING_MIN_SR, SPRING_MAX_SR);
+    s->target.tone = SPRING_DEFAULT_TONE;
+    s->target.turns = SPRING_DEFAULT_TURNS;
+    s->target.damp = SPRING_DEFAULT_DAMP;
+    s->target.level = SPRING_DEFAULT_LEVEL;
+    s->smooth_coef = 1.0f - expf(-1.0f / (0.01f * s->sr));
+    s->m = (int)floorf(4.0f * s->sr / 44100.0f + 0.5f);
+    if (s->m < 1)
+        s->m = 1;
+    if (s->m > SPRING_MAX_M)
+        s->m = SPRING_MAX_M;
+    for (int i = 0; i < SPRING_COUNT; i++) {
+        int d = (int)floorf(BASE_DELAY[i] * s->sr / 44100.0f + 0.5f);
+        s->delay[i] = d < 8 ? 8 : (d > SPRING_MAX_DELAY - 1 ? SPRING_MAX_DELAY - 1 : d);
+    }
+    s->dc_r = expf(-2.0f * PI_F * 40.0f / s->sr);
+    s->in_hp_k = 1.0f - expf(-2.0f * PI_F * 150.0f / s->sr);
+    spring_reset(s);
+}
+
+void spring_set_params(spring_t *s, const spring_params *p)
+{
+    s->target.tone = clampf(p->tone, 0.0f, 1.0f);
+    s->target.turns = clampf(p->turns, 0.0f, 1.0f);
+    s->target.damp = clampf(p->damp, 0.0f, 1.0f);
+    s->target.level = clampf(p->level, 0.0f, 1.0f);
+}
+
+float spring_take_activity(spring_t *s)
+{
+    const float a = s->act_peak;
+    s->act_peak = 0.0f;
+    return a;
+}
+
+void spring_process(spring_t *s, float *left, float *right, int frames)
+{
+    const float sm = s->smooth_coef;
+
+    for (int n = 0; n < frames; n++) {
+        s->s_tone += sm * (s->target.tone - s->s_tone);
+        s->s_turns += sm * (s->target.turns - s->s_turns);
+        s->s_damp += sm * (s->target.damp - s->s_damp);
+        s->s_level += sm * (s->target.level - s->s_level);
+        if (s->target.level == 0.0f && s->s_level < 1e-4f)
+            s->s_level = 0.0f;
+
+        if (--s->ctl_count <= 0) {
+            update_coefs(s);
+            s->ctl_count = CTL_PERIOD;
+        }
+
+        /* Nothing driving the tank and nothing left ringing: pass the audio through untouched. */
+        if (s->s_level == 0.0f && s->target.level == 0.0f && s->tail < 1e-7f)
+            continue;
+
+        const float dry_l = left[n];
+        const float dry_r = right[n];
+
+        /* The pickup does not reproduce deep bass: high-pass the send at 150 Hz. */
+        const float mono = 0.5f * (dry_l + dry_r);
+        s->in_hp += s->in_hp_k * (mono - s->in_hp);
+        const float send = (mono - s->in_hp) * s->send_gain;
+
+        s->flip = -s->flip;
+        const float u_noise = s->flip;
+
+        float u[SPRING_COUNT], dsp[SPRING_COUNT], o[SPRING_COUNT];
+        for (int i = 0; i < SPRING_COUNT; i++)
+            u[i] = send + s->fb[i] + u_noise;
+        spring_disp_step3(s->disp, u, dsp, s->a);
+        for (int i = 0; i < SPRING_COUNT; i++) {
+            const float d = dsp[i];
+            int rp = s->wpos[i] - s->delay[i];
+            if (rp < 0)
+                rp += SPRING_MAX_DELAY;
+            o[i] = s->line[i][rp];
+            s->line[i][s->wpos[i]] = d;
+            if (++s->wpos[i] >= SPRING_MAX_DELAY)
+                s->wpos[i] = 0;
+        }
+
+        float pk = 0.0f;
+        for (int i = 0; i < SPRING_COUNT; i++) {
+            const float v = COUPLE_SELF * o[i] + COUPLE_NEXT * o[(i + 1) % SPRING_COUNT];
+            s->lp[i] += s->lp_k * (v - s->lp[i]);
+            const float x = s->lp[i];
+            const float y = x - s->dc_x[i] + s->dc_r * s->dc_y[i];
+            s->dc_x[i] = x;
+            s->dc_y[i] = y;
+            s->fb[i] = s->gain[i] * y;
+            const float a = fabsf(o[i]);
+            pk = a > pk ? a : pk;
+        }
+
+        s->tail = pk > s->tail * 0.9995f ? pk : s->tail * 0.9995f;
+        if (pk > s->act_peak)
+            s->act_peak = pk;
+
+        /* Each spring is picked up at a different point, so the two channels decorrelate. */
+        left[n] = dry_l + 0.70f * o[0] + 0.45f * o[1] + 0.15f * o[2];
+        right[n] = dry_r + 0.15f * o[0] + 0.45f * o[1] + 0.70f * o[2];
+    }
+}
+
+===== LICENSE
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The GNU General Public License is a free, copyleft license for
+software and other kinds of works.
+
+  The licenses for most software and other practical works are designed
+to take away your freedom to share and change the works.  By contrast,
+the GNU General Public License is intended to guarantee your freedom to
+share and change all versions of a program--to make sure it remains free
+software for all its users.  We, the Free Software Foundation, use the
+GNU General Public License for most of our software; it applies also to
+any other work released this way by its authors.  You can apply it to
+your programs, too.
+
+  When we speak of free software, we are referring to freedom, not
+price.  Our General Public Licenses are designed to make sure that you
+have the freedom to distribute copies of free software (and charge for
+them if you wish), that you receive source code or can get it if you
+want it, that you can change the software or use pieces of it in new
+free programs, and that you know you can do these things.
+
+  To protect your rights, we need to prevent others from denying you
+these rights or asking you to surrender the rights.  Therefore, you have
+certain responsibilities if you distribute copies of the software, or if
+you modify it: responsibilities to respect the freedom of others.
+
+  For example, if you distribute copies of such a program, whether
+gratis or for a fee, you must pass on to the recipients the same
+freedoms that you received.  You must make sure that they, too, receive
+or can get the source code.  And you must show them these terms so they
+know their rights.
+
+  Developers that use the GNU GPL protect your rights with two steps:
+(1) assert copyright on the software, and (2) offer you this License
+giving you legal permission to copy, distribute and/or modify it.
+
+  For the developers' and authors' protection, the GPL clearly explains
+that there is no warranty for this free software.  For both users' and
+authors' sake, the GPL requires that modified versions be marked as
+changed, so that their problems will not be attributed erroneously to
+authors of previous versions.
+
+  Some devices are designed to deny users access to install or run
+modified versions of the software inside them, although the manufacturer
+can do so.  This is fundamentally incompatible with the aim of
+protecting users' freedom to change the software.  The systematic
+pattern of such abuse occurs in the area of products for individuals to
+use, which is precisely where it is most unacceptable.  Therefore, we
+have designed this version of the GPL to prohibit the practice for those
+products.  If such problems arise substantially in other domains, we
+stand ready to extend this provision to those domains in future versions
+of the GPL, as needed to protect the freedom of users.
+
+  Finally, every program is threatened constantly by software patents.
+States should not allow patents to restrict development and use of
+software on general-purpose computers, but in those that do, we wish to
+avoid the special danger that patents applied to a free program could
+make it effectively proprietary.  To prevent this, the GPL assures that
+patents cannot be used to render the program non-free.
+
+  The precise terms and conditions for copying, distribution and
+modification follow.
+
+                       TERMS AND CONDITIONS
+
+  0. Definitions.
+
+  "This License" refers to version 3 of the GNU General Public License.
+
+  "Copyright" also means copyright-like laws that apply to other kinds of
+works, such as semiconductor masks.
+
+  "The Program" refers to any copyrightable work licensed under this
+License.  Each licensee is addressed as "you".  "Licensees" and
+"recipients" may be individuals or organizations.
+
+  To "modify" a work means to copy from or adapt all or part of the work
+in a fashion requiring copyright permission, other than the making of an
+exact copy.  The resulting work is called a "modified version" of the
+earlier work or a work "based on" the earlier work.
+
+  A "covered work" means either the unmodified Program or a work based
+on the Program.
+
+  To "propagate" a work means to do anything with it that, without
+permission, would make you directly or secondarily liable for
+infringement under applicable copyright law, except executing it on a
+computer or modifying a private copy.  Propagation includes copying,
+distribution (with or without modification), making available to the
+public, and in some countries other activities as well.
+
+  To "convey" a work means any kind of propagation that enables other
+parties to make or receive copies.  Mere interaction with a user through
+a computer network, with no transfer of a copy, is not conveying.
+
+  An interactive user interface displays "Appropriate Legal Notices"
+to the extent that it includes a convenient and prominently visible
+feature that (1) displays an appropriate copyright notice, and (2)
+tells the user that there is no warranty for the work (except to the
+extent that warranties are provided), that licensees may convey the
+work under this License, and how to view a copy of this License.  If
+the interface presents a list of user commands or options, such as a
+menu, a prominent item in the list meets this criterion.
+
+  1. Source Code.
+
+  The "source code" for a work means the preferred form of the work
+for making modifications to it.  "Object code" means any non-source
+form of a work.
+
+  A "Standard Interface" means an interface that either is an official
+standard defined by a recognized standards body, or, in the case of
+interfaces specified for a particular programming language, one that
+is widely used among developers working in that language.
+
+  The "System Libraries" of an executable work include anything, other
+than the work as a whole, that (a) is included in the normal form of
+packaging a Major Component, but which is not part of that Major
+Component, and (b) serves only to enable use of the work with that
+Major Component, or to implement a Standard Interface for which an
+implementation is available to the public in source code form.  A
+"Major Component", in this context, means a major essential component
+(kernel, window system, and so on) of the specific operating system
+(if any) on which the executable work runs, or a compiler used to
+produce the work, or an object code interpreter used to run it.
+
+  The "Corresponding Source" for a work in object code form means all
+the source code needed to generate, install, and (for an executable
+work) run the object code and to modify the work, including scripts to
+control those activities.  However, it does not include the work's
+System Libraries, or general-purpose tools or generally available free
+programs which are used unmodified in performing those activities but
+which are not part of the work.  For example, Corresponding Source
+includes interface definition files associated with source files for
+the work, and the source code for shared libraries and dynamically
+linked subprograms that the work is specifically designed to require,
+such as by intimate data communication or control flow between those
+subprograms and other parts of the work.
+
+  The Corresponding Source need not include anything that users
+can regenerate automatically from other parts of the Corresponding
+Source.
+
+  The Corresponding Source for a work in source code form is that
+same work.
+
+  2. Basic Permissions.
+
+  All rights granted under this License are granted for the term of
+copyright on the Program, and are irrevocable provided the stated
+conditions are met.  This License explicitly affirms your unlimited
+permission to run the unmodified Program.  The output from running a
+covered work is covered by this License only if the output, given its
+content, constitutes a covered work.  This License acknowledges your
+rights of fair use or other equivalent, as provided by copyright law.
+
+  You may make, run and propagate covered works that you do not
+convey, without conditions so long as your license otherwise remains
+in force.  You may convey covered works to others for the sole purpose
+of having them make modifications exclusively for you, or provide you
+with facilities for running those works, provided that you comply with
+the terms of this License in conveying all material for which you do
+not control copyright.  Those thus making or running the covered works
+for you must do so exclusively on your behalf, under your direction
+and control, on terms that prohibit them from making any copies of
+your copyrighted material outside their relationship with you.
+
+  Conveying under any other circumstances is permitted solely under
+the conditions stated below.  Sublicensing is not allowed; section 10
+makes it unnecessary.
+
+  3. Protecting Users' Legal Rights From Anti-Circumvention Law.
+
+  No covered work shall be deemed part of an effective technological
+measure under any applicable law fulfilling obligations under article
+11 of the WIPO copyright treaty adopted on 20 December 1996, or
+similar laws prohibiting or restricting circumvention of such
+measures.
+
+  When you convey a covered work, you waive any legal power to forbid
+circumvention of technological measures to the extent such circumvention
+is effected by exercising rights under this License with respect to
+the covered work, and you disclaim any intention to limit operation or
+modification of the work as a means of enforcing, against the work's
+users, your or third parties' legal rights to forbid circumvention of
+technological measures.
+
+  4. Conveying Verbatim Copies.
+
+  You may convey verbatim copies of the Program's source code as you
+receive it, in any medium, provided that you conspicuously and
+appropriately publish on each copy an appropriate copyright notice;
+keep intact all notices stating that this License and any
+non-permissive terms added in accord with section 7 apply to the code;
+keep intact all notices of the absence of any warranty; and give all
+recipients a copy of this License along with the Program.
+
+  You may charge any price or no price for each copy that you convey,
+and you may offer support or warranty protection for a fee.
+
+  5. Conveying Modified Source Versions.
+
+  You may convey a work based on the Program, or the modifications to
+produce it from the Program, in the form of source code under the
+terms of section 4, provided that you also meet all of these conditions:
+
+    a) The work must carry prominent notices stating that you modified
+    it, and giving a relevant date.
+
+    b) The work must carry prominent notices stating that it is
+    released under this License and any conditions added under section
+    7.  This requirement modifies the requirement in section 4 to
+    "keep intact all notices".
+
+    c) You must license the entire work, as a whole, under this
+    License to anyone who comes into possession of a copy.  This
+    License will therefore apply, along with any applicable section 7
+    additional terms, to the whole of the work, and all its parts,
+    regardless of how they are packaged.  This License gives no
+    permission to license the work in any other way, but it does not
+    invalidate such permission if you have separately received it.
+
+    d) If the work has interactive user interfaces, each must display
+    Appropriate Legal Notices; however, if the Program has interactive
+    interfaces that do not display Appropriate Legal Notices, your
+    work need not make them do so.
+
+  A compilation of a covered work with other separate and independent
+works, which are not by their nature extensions of the covered work,
+and which are not combined with it such as to form a larger program,
+in or on a volume of a storage or distribution medium, is called an
+"aggregate" if the compilation and its resulting copyright are not
+used to limit the access or legal rights of the compilation's users
+beyond what the individual works permit.  Inclusion of a covered work
+in an aggregate does not cause this License to apply to the other
+parts of the aggregate.
+
+  6. Conveying Non-Source Forms.
+
+  You may convey a covered work in object code form under the terms
+of sections 4 and 5, provided that you also convey the
+machine-readable Corresponding Source under the terms of this License,
+in one of these ways:
+
+    a) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by the
+    Corresponding Source fixed on a durable physical medium
+    customarily used for software interchange.
+
+    b) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by a
+    written offer, valid for at least three years and valid for as
+    long as you offer spare parts or customer support for that product
+    model, to give anyone who possesses the object code either (1) a
+    copy of the Corresponding Source for all the software in the
+    product that is covered by this License, on a durable physical
+    medium customarily used for software interchange, for a price no
+    more than your reasonable cost of physically performing this
+    conveying of source, or (2) access to copy the
+    Corresponding Source from a network server at no charge.
+
+    c) Convey individual copies of the object code with a copy of the
+    written offer to provide the Corresponding Source.  This
+    alternative is allowed only occasionally and noncommercially, and
+    only if you received the object code with such an offer, in accord
+    with subsection 6b.
+
+    d) Convey the object code by offering access from a designated
+    place (gratis or for a charge), and offer equivalent access to the
+    Corresponding Source in the same way through the same place at no
+    further charge.  You need not require recipients to copy the
+    Corresponding Source along with the object code.  If the place to
+    copy the object code is a network server, the Corresponding Source
+    may be on a different server (operated by you or a third party)
+    that supports equivalent copying facilities, provided you maintain
+    clear directions next to the object code saying where to find the
+    Corresponding Source.  Regardless of what server hosts the
+    Corresponding Source, you remain obligated to ensure that it is
+    available for as long as needed to satisfy these requirements.
+
+    e) Convey the object code using peer-to-peer transmission, provided
+    you inform other peers where the object code and Corresponding
+    Source of the work are being offered to the general public at no
+    charge under subsection 6d.
+
+  A separable portion of the object code, whose source code is excluded
+from the Corresponding Source as a System Library, need not be
+included in conveying the object code work.
+
+  A "User Product" is either (1) a "consumer product", which means any
+tangible personal property which is normally used for personal, family,
+or household purposes, or (2) anything designed or sold for incorporation
+into a dwelling.  In determining whether a product is a consumer product,
+doubtful cases shall be resolved in favor of coverage.  For a particular
+product received by a particular user, "normally used" refers to a
+typical or common use of that class of product, regardless of the status
+of the particular user or of the way in which the particular user
+actually uses, or expects or is expected to use, the product.  A product
+is a consumer product regardless of whether the product has substantial
+commercial, industrial or non-consumer uses, unless such uses represent
+the only significant mode of use of the product.
+
+  "Installation Information" for a User Product means any methods,
+procedures, authorization keys, or other information required to install
+and execute modified versions of a covered work in that User Product from
+a modified version of its Corresponding Source.  The information must
+suffice to ensure that the continued functioning of the modified object
+code is in no case prevented or interfered with solely because
+modification has been made.
+
+  If you convey an object code work under this section in, or with, or
+specifically for use in, a User Product, and the conveying occurs as
+part of a transaction in which the right of possession and use of the
+User Product is transferred to the recipient in perpetuity or for a
+fixed term (regardless of how the transaction is characterized), the
+Corresponding Source conveyed under this section must be accompanied
+by the Installation Information.  But this requirement does not apply
+if neither you nor any third party retains the ability to install
+modified object code on the User Product (for example, the work has
+been installed in ROM).
+
+  The requirement to provide Installation Information does not include a
+requirement to continue to provide support service, warranty, or updates
+for a work that has been modified or installed by the recipient, or for
+the User Product in which it has been modified or installed.  Access to a
+network may be denied when the modification itself materially and
+adversely affects the operation of the network or violates the rules and
+protocols for communication across the network.
+
+  Corresponding Source conveyed, and Installation Information provided,
+in accord with this section must be in a format that is publicly
+documented (and with an implementation available to the public in
+source code form), and must require no special password or key for
+unpacking, reading or copying.
+
+  7. Additional Terms.
+
+  "Additional permissions" are terms that supplement the terms of this
+License by making exceptions from one or more of its conditions.
+Additional permissions that are applicable to the entire Program shall
+be treated as though they were included in this License, to the extent
+that they are valid under applicable law.  If additional permissions
+apply only to part of the Program, that part may be used separately
+under those permissions, but the entire Program remains governed by
+this License without regard to the additional permissions.
+
+  When you convey a copy of a covered work, you may at your option
+remove any additional permissions from that copy, or from any part of
+it.  (Additional permissions may be written to require their own
+removal in certain cases when you modify the work.)  You may place
+additional permissions on material, added by you to a covered work,
+for which you have or can give appropriate copyright permission.
+
+  Notwithstanding any other provision of this License, for material you
+add to a covered work, you may (if authorized by the copyright holders of
+that material) supplement the terms of this License with terms:
+
+    a) Disclaiming warranty or limiting liability differently from the
+    terms of sections 15 and 16 of this License; or
+
+    b) Requiring preservation of specified reasonable legal notices or
+    author attributions in that material or in the Appropriate Legal
+    Notices displayed by works containing it; or
+
+    c) Prohibiting misrepresentation of the origin of that material, or
+    requiring that modified versions of such material be marked in
+    reasonable ways as different from the original version; or
+
+    d) Limiting the use for publicity purposes of names of licensors or
+    authors of the material; or
+
+    e) Declining to grant rights under trademark law for use of some
+    trade names, trademarks, or service marks; or
+
+    f) Requiring indemnification of licensors and authors of that
+    material by anyone who conveys the material (or modified versions of
+    it) with contractual assumptions of liability to the recipient, for
+    any liability that these contractual assumptions directly impose on
+    those licensors and authors.
+
+  All other non-permissive additional terms are considered "further
+restrictions" within the meaning of section 10.  If the Program as you
+received it, or any part of it, contains a notice stating that it is
+governed by this License along with a term that is a further
+restriction, you may remove that term.  If a license document contains
+a further restriction but permits relicensing or conveying under this
+License, you may add to a covered work material governed by the terms
+of that license document, provided that the further restriction does
+not survive such relicensing or conveying.
+
+  If you add terms to a covered work in accord with this section, you
+must place, in the relevant source files, a statement of the
+additional terms that apply to those files, or a notice indicating
+where to find the applicable terms.
+
+  Additional terms, permissive or non-permissive, may be stated in the
+form of a separately written license, or stated as exceptions;
+the above requirements apply either way.
+
+  8. Termination.
+
+  You may not propagate or modify a covered work except as expressly
+provided under this License.  Any attempt otherwise to propagate or
+modify it is void, and will automatically terminate your rights under
+this License (including any patent licenses granted under the third
+paragraph of section 11).
+
+  However, if you cease all violation of this License, then your
+license from a particular copyright holder is reinstated (a)
+provisionally, unless and until the copyright holder explicitly and
+finally terminates your license, and (b) permanently, if the copyright
+holder fails to notify you of the violation by some reasonable means
+prior to 60 days after the cessation.
+
+  Moreover, your license from a particular copyright holder is
+reinstated permanently if the copyright holder notifies you of the
+violation by some reasonable means, this is the first time you have
+received notice of violation of this License (for any work) from that
+copyright holder, and you cure the violation prior to 30 days after
+your receipt of the notice.
+
+  Termination of your rights under this section does not terminate the
+licenses of parties who have received copies or rights from you under
+this License.  If your rights have been terminated and not permanently
+reinstated, you do not qualify to receive new licenses for the same
+material under section 10.
+
+  9. Acceptance Not Required for Having Copies.
+
+  You are not required to accept this License in order to receive or
+run a copy of the Program.  Ancillary propagation of a covered work
+occurring solely as a consequence of using peer-to-peer transmission
+to receive a copy likewise does not require acceptance.  However,
+nothing other than this License grants you permission to propagate or
+modify any covered work.  These actions infringe copyright if you do
+not accept this License.  Therefore, by modifying or propagating a
+covered work, you indicate your acceptance of this License to do so.
+
+  10. Automatic Licensing of Downstream Recipients.
+
+  Each time you convey a covered work, the recipient automatically
+receives a license from the original licensors, to run, modify and
+propagate that work, subject to this License.  You are not responsible
+for enforcing compliance by third parties with this License.
+
+  An "entity transaction" is a transaction transferring control of an
+organization, or substantially all assets of one, or subdividing an
+organization, or merging organizations.  If propagation of a covered
+work results from an entity transaction, each party to that
+transaction who receives a copy of the work also receives whatever
+licenses to the work the party's predecessor in interest had or could
+give under the previous paragraph, plus a right to possession of the
+Corresponding Source of the work from the predecessor in interest, if
+the predecessor has it or can get it with reasonable efforts.
+
+  You may not impose any further restrictions on the exercise of the
+rights granted or affirmed under this License.  For example, you may
+not impose a license fee, royalty, or other charge for exercise of
+rights granted under this License, and you may not initiate litigation
+(including a cross-claim or counterclaim in a lawsuit) alleging that
+any patent claim is infringed by making, using, selling, offering for
+sale, or importing the Program or any portion of it.
+
+  11. Patents.
+
+  A "contributor" is a copyright holder who authorizes use under this
+License of the Program or a work on which the Program is based.  The
+work thus licensed is called the contributor's "contributor version".
+
+  A contributor's "essential patent claims" are all patent claims
+owned or controlled by the contributor, whether already acquired or
+hereafter acquired, that would be infringed by some manner, permitted
+by this License, of making, using, or selling its contributor version,
+but do not include claims that would be infringed only as a
+consequence of further modification of the contributor version.  For
+purposes of this definition, "control" includes the right to grant
+patent sublicenses in a manner consistent with the requirements of
+this License.
+
+  Each contributor grants you a non-exclusive, worldwide, royalty-free
+patent license under the contributor's essential patent claims, to
+make, use, sell, offer for sale, import and otherwise run, modify and
+propagate the contents of its contributor version.
+
+  In the following three paragraphs, a "patent license" is any express
+agreement or commitment, however denominated, not to enforce a patent
+(such as an express permission to practice a patent or covenant not to
+sue for patent infringement).  To "grant" such a patent license to a
+party means to make such an agreement or commitment not to enforce a
+patent against the party.
+
+  If you convey a covered work, knowingly relying on a patent license,
+and the Corresponding Source of the work is not available for anyone
+to copy, free of charge and under the terms of this License, through a
+publicly available network server or other readily accessible means,
+then you must either (1) cause the Corresponding Source to be so
+available, or (2) arrange to deprive yourself of the benefit of the
+patent license for this particular work, or (3) arrange, in a manner
+consistent with the requirements of this License, to extend the patent
+license to downstream recipients.  "Knowingly relying" means you have
+actual knowledge that, but for the patent license, your conveying the
+covered work in a country, or your recipient's use of the covered work
+in a country, would infringe one or more identifiable patents in that
+country that you have reason to believe are valid.
+
+  If, pursuant to or in connection with a single transaction or
+arrangement, you convey, or propagate by procuring conveyance of, a
+covered work, and grant a patent license to some of the parties
+receiving the covered work authorizing them to use, propagate, modify
+or convey a specific copy of the covered work, then the patent license
+you grant is automatically extended to all recipients of the covered
+work and works based on it.
+
+  A patent license is "discriminatory" if it does not include within
+the scope of its coverage, prohibits the exercise of, or is
+conditioned on the non-exercise of one or more of the rights that are
+specifically granted under this License.  You may not convey a covered
+work if you are a party to an arrangement with a third party that is
+in the business of distributing software, under which you make payment
+to the third party based on the extent of your activity of conveying
+the work, and under which the third party grants, to any of the
+parties who would receive the covered work from you, a discriminatory
+patent license (a) in connection with copies of the covered work
+conveyed by you (or copies made from those copies), or (b) primarily
+for and in connection with specific products or compilations that
+contain the covered work, unless you entered into that arrangement,
+or that patent license was granted, prior to 28 March 2007.
+
+  Nothing in this License shall be construed as excluding or limiting
+any implied license or other defenses to infringement that may
+otherwise be available to you under applicable patent law.
+
+  12. No Surrender of Others' Freedom.
+
+  If conditions are imposed on you (whether by court order, agreement or
+otherwise) that contradict the conditions of this License, they do not
+excuse you from the conditions of this License.  If you cannot convey a
+covered work so as to satisfy simultaneously your obligations under this
+License and any other pertinent obligations, then as a consequence you may
+not convey it at all.  For example, if you agree to terms that obligate you
+to collect a royalty for further conveying from those to whom you convey
+the Program, the only way you could satisfy both those terms and this
+License would be to refrain entirely from conveying the Program.
+
+  13. Use with the GNU Affero General Public License.
+
+  Notwithstanding any other provision of this License, you have
+permission to link or combine any covered work with a work licensed
+under version 3 of the GNU Affero General Public License into a single
+combined work, and to convey the resulting work.  The terms of this
+License will continue to apply to the part which is the covered work,
+but the special requirements of the GNU Affero General Public License,
+section 13, concerning interaction through a network will apply to the
+combination as such.
+
+  14. Revised Versions of this License.
+
+  The Free Software Foundation may publish revised and/or new versions of
+the GNU General Public License from time to time.  Such new versions will
+be similar in spirit to the present version, but may differ in detail to
+address new problems or concerns.
+
+  Each version is given a distinguishing version number.  If the
+Program specifies that a certain numbered version of the GNU General
+Public License "or any later version" applies to it, you have the
+option of following the terms and conditions either of that numbered
+version or of any later version published by the Free Software
+Foundation.  If the Program does not specify a version number of the
+GNU General Public License, you may choose any version ever published
+by the Free Software Foundation.
+
+  If the Program specifies that a proxy can decide which future
+versions of the GNU General Public License can be used, that proxy's
+public statement of acceptance of a version permanently authorizes you
+to choose that version for the Program.
+
+  Later license versions may give you additional or different
+permissions.  However, no additional obligations are imposed on any
+author or copyright holder as a result of your choosing to follow a
+later version.
+
+  15. Disclaimer of Warranty.
+
+  THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY
+APPLICABLE LAW.  EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT
+HOLDERS AND/OR OTHER PARTIES PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY
+OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE PROGRAM
+IS WITH YOU.  SHOULD THE PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF
+ALL NECESSARY SERVICING, REPAIR OR CORRECTION.
+
+  16. Limitation of Liability.
+
+  IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING
+WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS
+THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY
+GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE
+USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED TO LOSS OF
+DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD
+PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER PROGRAMS),
+EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGES.
+
+  17. Interpretation of Sections 15 and 16.
+
+  If the disclaimer of warranty and limitation of liability provided
+above cannot be given local legal effect according to their terms,
+reviewing courts shall apply local law that most closely approximates
+an absolute waiver of all civil liability in connection with the
+Program, unless a warranty or assumption of liability accompanies a
+copy of the Program in return for a fee.
+
+                     END OF TERMS AND CONDITIONS
+
+            How to Apply These Terms to Your New Programs
+
+  If you develop a new program, and you want it to be of the greatest
+possible use to the public, the best way to achieve this is to make it
+free software which everyone can redistribute and change under these terms.
+
+  To do so, attach the following notices to the program.  It is safest
+to attach them to the start of each source file to most effectively
+state the exclusion of warranty; and each file should have at least
+the "copyright" line and a pointer to where the full notice is found.
+
+    <one line to give the program's name and a brief idea of what it does.>
+    Copyright (C) <year>  <name of author>
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Also add information on how to contact you by electronic and paper mail.
+
+  If the program does terminal interaction, make it output a short
+notice like this when it starts in an interactive mode:
+
+    <program>  Copyright (C) <year>  <name of author>
+    This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+    This is free software, and you are welcome to redistribute it
+    under certain conditions; type `show c' for details.
+
+The hypothetical commands `show w' and `show c' should show the appropriate
+parts of the General Public License.  Of course, your program's commands
+might be different; for a GUI interface, you would use an "about box".
+
+  You should also get your employer (if you work as a programmer) or school,
+if any, to sign a "copyright disclaimer" for the program, if necessary.
+For more information on this, and how to apply and follow the GNU GPL, see
+<https://www.gnu.org/licenses/>.
+
+  The GNU General Public License does not permit incorporating your program
+into proprietary programs.  If your program is a subroutine library, you
+may consider it more useful to permit linking proprietary applications with
+the library.  If this is what you want to do, use the GNU Lesser General
+Public License instead of this License.  But first, please read
+<https://www.gnu.org/licenses/why-not-lgpl.html>.

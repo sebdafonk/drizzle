@@ -1,0 +1,380 @@
+// Drizzle interface. The sound runs in worklet.js; this file draws, saves and sends messages.
+{
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)], SR = 44100, NT = 8, SECS = 360, BINS = 50;
+const el = (t, p = {}, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e; };
+const ENG = [
+  { n: 'String', d: ['Tension', 'Brightness', 'Breath', 'Decay'], v: [.15, .55, 0, .62] },
+  { n: 'Cluster', d: ['Spread', 'Voices', 'Filter', 'Motion'], v: [.45, .7, .6, .25] },
+  { n: 'FM', d: ['Ratio', 'Depth', 'Feedback', 'Bite'], v: [.27, .45, .15, .55] },
+  { n: 'Waves', d: ['Shape', 'Width', 'Filter', 'Drift'], v: [.6, .35, .7, .3] },
+  { n: 'Digital', d: ['Sync', 'Ring', 'Crush', 'Detune'], v: [.3, .1, .2, .2] },
+  { n: 'Drums', d: ['Pitch', 'Length', 'Tone', 'Drive'], v: [.5, 1, 1, .1] },
+  { n: 'Sampler', d: ['Pitch', 'Start', 'Length', 'Tone'], v: [.5, 0, 1, 1] }];
+const FX = [
+  { n: 'Echo', d: ['Time', 'Tape speed', 'Feedback', 'Send'], v: [.6, .3, .4, .4] },
+  { n: 'Spring', d: ['Tone', 'Turns', 'Damp', 'Level'], v: [.35, .46, .2, .55] },
+  { n: 'Grid', d: ['Width', 'Height', 'Feedback', 'Mix'], v: [.49, .49, .55, .55] },
+  { n: 'Drive', d: ['Cutoff', 'Resonance', 'Shape', 'Drive'], v: [.55, .15, .47, .49] },
+  { n: 'Phone', d: ['Tone', 'Cycles', 'Repeats', 'Mix'], v: [.24, .2, .47, .49] },
+  { n: 'Impact', d: ['Focus', 'Punch', 'Rounds', 'Power'], v: [.18, .46, .5, .7] },
+  { n: 'Tilt', d: ['Shift', 'Delay', 'Feedback', 'Side'], v: [.15, .25, .5, 1] }];
+const EN = ['Attack', 'Decay', 'Sustain', 'Release'];
+const FACT = [
+  ['Nylon rain', 0, [.05, .4, 0, .6], [0, .6, .8, .5]], ['Wire', 0, [.8, .9, 0, .8], [0, .7, .9, .6]], ['Bowed glass', 0, [.3, .5, .7, .9], [.45, .6, .9, .7]],
+  ['Slow swarm', 1, [.5, 1, .45, .5], [.6, .7, .8, .75]], ['Fat bass', 1, [.25, .4, .3, 0], [.05, .5, .6, .3]], ['Brass-ish', 1, [.3, .6, .65, .1], [.3, .5, .8, .35]],
+  ['Electric keys', 2, [.09, .35, .05, .6], [.02, .75, .2, .45]], ['Small bell', 2, [.45, .5, 0, .8], [0, .8, 0, .75]], ['Growl', 2, [.02, .7, .7, .5], [.05, .6, .7, .3]],
+  ['Soft lead', 3, [.35, .3, .6, .4], [.15, .5, .8, .4]], ['Hollow', 3, [1, .1, .5, .3], [.1, .6, .6, .5]], ['Pulse pad', 3, [.9, .8, .4, .8], [.65, .7, .8, .8]],
+  ['Broken modem', 4, [.7, .5, .7, .6], [0, .5, .4, .3]], ['Chip lead', 4, [.2, 0, .5, 0], [.02, .5, .7, .2]], ['Metal drops', 4, [.4, .8, .1, .9], [0, .6, 0, .6]]
+].map(([name, eng, p, env]) => ({ name, eng, p, env }));
+const S = { eng: 0, P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), oct: 0, scale: { r: 0, t: 0 }, chord: 0,
+  sq: { m: 0, rate: 3, swing: 0, gate: 1, len: 16, steps: [[48], [], [55], [], [60], [], [55], [58], [48], [], [55], [], [63], [], [60], []], drum: [0x1111, 0, 0x1010, 0, 0x5555, 0x4000, 0, 0], tune: [1, 0, 0x40, 0x400, 8, 0x1000, 0, 0x100], hold: false, dir: 0, oct: 0, fall: 0, chance: 0, bounce: 1, auto: true, trig: 0, add: 0, mode: 0, pts: 0,
+    line: Array.from({ length: 32 }, (_, i) => Math.round(7 + 5 * Math.sin(i / 32 * 6.283) + 2 * Math.sin(i / 32 * 18.85))),
+    duo: Array.from({ length: 14 }, (_, k) => Array.from({ length: 16 }, (_, i) => [0x1111, 0x4949, 0x5555, 0x1121, 0x9292, 0x0505, 0x2525][k % 7] >> i & 1 ? (i % 8 === 6 ? 2 : i === 11 ? 3 : 1) : 0)) }, arm: 0, bpm: 92, click: false, loop: { on: false, a: 0, b: SR * 8 }, speed: 1,
+  trk: Array.from({ length: NT }, () => ({ g: .8, pan: 0, mute: false, solo: false })) };
+let page = 'sound', fxed = -1, node = null, ctx = null, pos = 0, playing = false, recording = false, recFrom = 0, rev = false, clipN = 0, lib = [], db = null, wv = new Float32Array(128), view = { a: 0, n: SR * 30 }, undoN = 0;
+const peaks = Array.from({ length: NT }, () => new Array(SECS)), store = Array.from({ length: NT }, () => new Array(SECS));
+const send = (m, tr) => node && node.port.postMessage(m, tr || []);
+const fmt = (p) => { const s = p / SR; return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
+let tt; const toast = (s) => { $('#toast').textContent = s; $('#toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('#toast').classList.remove('on'), 2600); };
+
+/* ---- saving on this device ---- */
+const open = () => new Promise((ok) => { try { const r = indexedDB.open('drizzle', 1); r.onupgradeneeded = () => { r.result.createObjectStore('chunks'); r.result.createObjectStore('kv'); }; r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
+const put = (s, k, v) => { if (!db) return; try { const t = db.transaction(s, 'readwrite'), o = t.objectStore(s); v == null ? o.delete(k) : o.put(v, k); t.onabort = () => toast('This device is out of space: the last change is not saved'); } catch (e) { db = null; } };
+const all = (s) => new Promise((ok) => { if (!db) return ok([]); try { const out = [], r = db.transaction(s).objectStore(s).openCursor(); r.onsuccess = () => { const c = r.result; if (c) { out.push([c.key, c.value]); c.continue(); } else ok(out); }; r.onerror = () => ok(out); } catch (e) { ok([]); } });
+let st; const keep = () => put('kv', 'state', JSON.parse(JSON.stringify(S))), save = () => { clearTimeout(st); st = setTimeout(keep, 250); }; addEventListener('pagehide', () => node && keep());
+
+/* ---- audio ---- */
+function defaultKit() {
+  const n = Math.floor(SR * .45), d = new Float32Array(n * 24), slots = [];
+  const mk = (i, f) => { for (let k = 0; k < n; k++) d[i * n + k] = f(k / SR) * Math.min(1, (n - k) / 400); slots.push([i * n, (i + 1) * n, 0, 1]); };
+  const N = () => Math.random() * 2 - 1, E = (t, k) => Math.exp(-t * k), tone = (t, a, b, k) => Math.sin(6.2832 * (b * t + (a - b) * (1 - E(t, k)) / k));
+  let h = 0; const hp = () => { const x = N(), y = x - h; h = x; return y * .6; };
+  const met = (t) => [2.1, 3.17, 4.33, 5.41, 6.79].reduce((s, r) => s + Math.sign(Math.sin(6.2832 * 910 * r * t)), 0) / 5;
+  const kit = [
+    (t) => tone(t, 180, 48, 28) * E(t, 7), (t) => tone(t, 320, 55, 45) * E(t, 11) + N() * E(t, 300) * .4,
+    (t) => tone(t, 260, 185, 30) * E(t, 18) * .6 + hp() * E(t, 14) * .8, (t) => hp() * E(t, 22) + tone(t, 420, 220, 50) * E(t, 30) * .5,
+    (t) => N() * (E(t % .011, 200) * (t < .033 ? 1 : 0) + (t >= .033 ? E(t - .033, 16) : 0)) * .7, (t) => tone(t, 900, 820, 10) * E(t, 60) + N() * E(t, 200) * .3,
+    (t) => hp() * E(t, 70), (t) => hp() * E(t, 45) * .9 + met(t) * E(t, 60) * .2, (t) => hp() * E(t, 9) * .8, (t) => met(t) * E(t, 8) * .5 + hp() * E(t, 6) * .4,
+    (t) => tone(t, 150, 90, 14) * E(t, 7), (t) => tone(t, 200, 125, 14) * E(t, 8), (t) => tone(t, 270, 170, 14) * E(t, 9), (t) => tone(t, 380, 240, 14) * E(t, 10),
+    (t) => (Math.sign(Math.sin(6.2832 * 560 * t)) + Math.sign(Math.sin(6.2832 * 845 * t))) * .3 * E(t, 12), (t) => tone(t, 1800, 1760, 9) * E(t, 25) * .6,
+    (t) => hp() * Math.sin(Math.min(1, t * 14) * 3.14) * (t < .1 ? .8 : 0), (t) => tone(t, 1200, 90, 30) * E(t, 9) * .7, (t) => Math.sin(6.2832 * 220 * t + 3 * Math.sin(6.2832 * 311 * t)) * E(t, 10) * .7, (t) => N() * E(t, 120),
+    (t) => Math.sin(6.2832 * 2600 * t) * E(t, 14) * .4, (t) => tone(t, 90, 40, 6) * E(t, 5), (t) => tone(t, 60, 900, 6) * E(t, 9) * .5, (t) => met(t * .5) * E(t, 5) * .6];
+  kit.forEach((f, i) => mk(i, f)); return { d, slots };
+}
+function defaultSample() {
+  const n = SR * 3, d = new Float32Array(n), H = [1, 2, 3, 4, 5, 6, 8, 10];
+  for (let i = 0; i < n; i++) { const t = i / SR; let s = 0; for (const h of H) { const f = 261.6256 * h, g = Math.exp(-(((f - 700) / 500) ** 2)) + .5 * Math.exp(-(((f - 1250) / 400) ** 2)) + .15 / h; s += g * Math.sin(6.2832 * f * t + h * .5 * Math.sin(6.2832 * 4.7 * t) * Math.min(1, t)); } d[i] = s * .35 * Math.min(1, t * 9) * Math.min(1, (n - i) / 12000); }
+  return d;
+}
+const loadAudio = (drum, d, slots) => { const c = d.slice(); send({ k: 'smp', drum: drum ? 1 : 0, d: c, slots }, [c.buffer]); };
+async function boot() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  ctx = new AC({ sampleRate: SR, latencyHint: 'interactive' }); ctx.resume();
+  try { await ctx.audioWorklet.addModule('worklet.js'); } catch (e) {
+    const src = await (await fetch('worklet.js')).text(); await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
+  const wasm = Uint8Array.from(atob(self.DRIZZLE_WASM), (c) => c.charCodeAt(0));
+  node = new AudioWorkletNode(ctx, 'drizzle', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
+  node.onprocessorerror = () => toast('The sound engine stopped. Reload the page: your tape is saved.');
+  node.port.onmessage = (e) => hear(e.data); node.connect(ctx.destination);
+  const k = defaultKit(); loadAudio(true, S.kit?.d || k.d, S.kit?.slots || k.slots); loadAudio(false, S.smp?.d || defaultSample());
+  sync(); for (let t = 0; t < NT; t++) for (let c = 0; c < SECS; c++) if (store[t][c]) { send({ k: 'load', t, c, d: store[t][c] }); store[t][c] = undefined; }
+  const comp = () => send({ k: 'comp', v: Math.max(2, Math.min(8820, Math.round((ctx.outputLatency || ctx.baseLatency || 0) * SR))) }); comp(); setInterval(comp, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) ctx.resume(); });
+  document.addEventListener('click', () => ctx.state !== 'running' && ctx.resume());
+}
+function sync() {
+  send({ k: 'eng', e: S.eng }); S.P.forEach((p, e) => p.forEach((v, i) => send({ k: 'par', e, i, v }))); S.env.forEach((v, i) => send({ k: 'env', i, v }));
+  S.FX.forEach((v, e) => { send({ k: 'fx', e, v }); send({ k: 'fxon', e, on: S.fxon[e] }); }); S.trk.forEach((v, t) => send({ k: 'trk', t, v }));
+  send({ k: 'arm', t: S.arm }); send({ k: 'speed', v: S.speed }); send({ k: 'loop', ...S.loop }); send({ k: 'click', on: S.click, bpm: S.bpm }); seqSend();
+}
+function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
+function hear(m) {
+  if (m.k === 'pos') { pos = m.p; wv = m.w; dirty = true; }
+  else if (m.k === 'chunk') { peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
+  else if (m.k === 'state') { if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; $('#play').setAttribute('aria-pressed', playing); $('#rec').setAttribute('aria-pressed', recording); $('#rev').setAttribute('aria-pressed', rev); }
+  else if (m.k === 'sq') { if (sq.on) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; light(); dirty = true; } }
+  else if (m.k === 'undo') { undoN = m.n; $('#undo').disabled = !m.n; }
+  else if (m.k === 'clip') { clipN = m.n; $('#paste').disabled = false; toast('Copied ' + (m.n / SR).toFixed(1) + ' s. Move the tape, then Paste'); }
+}
+
+/* ---- play screen ---- */
+const cur = () => fxed >= 0 ? { d: FX[fxed].d, v: S.FX[fxed], t: FX[fxed].n } : page === 'env' && fxed < 0 ? { d: EN, v: S.env, t: ENG[S.eng].n } : { d: ENG[S.eng].d, v: S.P[S.eng], t: ENG[S.eng].n };
+function setVal(i, v) {
+  const c = cur(); c.v[i] = Math.max(0, Math.min(1, v));
+  if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
+  paint(i); save();
+}
+const C = 2 * Math.PI * 31;
+$('#dials').innerHTML = [0, 1, 2, 3].map(() => `<div class="dial" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="#2E3235" stroke-width="10"/><circle class="arc" cx="38" cy="38" r="31" fill="none" stroke="#B9A5F0" stroke-width="10" stroke-linecap="round" transform="rotate(90 38 38)"/></svg><div><b></b><span></span></div></div>`).join('');
+const dials = $$('.dial');
+function paint(i) { const c = cur(), d = dials[i], n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
+dials.forEach((d, i) => {
+  let y = 0, x = 0, v = 0;
+  d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y = e.clientY; x = e.clientX; v = cur().v[i]; };
+  d.onpointermove = (e) => { if (d.hasPointerCapture(e.pointerId)) setVal(i, v + (y - e.clientY + e.clientX - x) / 220); };
+  d.ondblclick = () => setVal(i, fxed >= 0 ? FX[fxed].v[i] : page === 'env' ? [.02, .6, .7, .4][i] : ENG[S.eng].v[i]);
+  d.onkeydown = (e) => { const k = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02 }[e.key]; if (k) { e.preventDefault(); setVal(i, cur().v[i] + k); } };
+});
+ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, onclick: () => { [...held.keys()].forEach(release); S.eng = i; fxed = -1; send({ k: 'eng', e: i }); seqSend(); ui(); } })));
+FX.forEach((f, i) => $('#fx').append(el('button', { textContent: f.n, onclick: () => { if (!S.fxon[i]) { S.fxon[i] = true; fxed = i; } else if (fxed !== i) fxed = i; else { S.fxon[i] = false; fxed = -1; } send({ k: 'fxon', e: i, on: S.fxon[i] }); ui(); } })));
+$$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; ui(); size(); });
+function ui() {
+  $$('#engines button').forEach((b, i) => b.setAttribute('aria-pressed', i === S.eng)); $$('#fx button').forEach((b, i) => { b.setAttribute('aria-pressed', S.fxon[i]); b.classList.toggle('ed', i === fxed); });
+  $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); $('#sname').textContent = cur().t; [0, 1, 2, 3].forEach(paint);
+  $('#ma').textContent = `Track ${S.arm + 1} armed`; $('#bpm').textContent = S.bpm + ' bpm'; $('#click').setAttribute('aria-pressed', S.click); $('#loop').setAttribute('aria-pressed', S.loop.on); keysUi(); sqUi();
+  $('#speed').value = S.speed * 100; $('#spv').textContent = '×' + S.speed.toFixed(2).replace(/0$/, ''); $('#zoom').textContent = view.n >= SR * SECS ? '6 min' : view.n >= SR * 120 ? '2 min' : '30 s';
+  $$('.hd').forEach((h, t) => { const k = S.trk[t]; h.children[0].setAttribute('aria-pressed', t === S.arm); h.children[1].setAttribute('aria-pressed', k.mute); h.children[2].setAttribute('aria-pressed', k.solo); h.children[3].style.setProperty('--p', k.g * 100 + '%'); h.children[3].textContent = k.g < .01 ? 'Off' : Math.round(20 * Math.log10(k.g)) + ' dB'; });
+  dirty = true; save();
+}
+/* presets */
+const sheet = (h, ...k) => { const d = $('#dlg'); d.replaceChildren(el('h2', { textContent: h }), ...k); d.showModal(); };
+$('#dlg').onclick = (e) => { if (e.target === $('#dlg')) $('#dlg').close(); };
+function usePreset(p) {
+  [...held.keys()].forEach(release);
+  S.eng = p.eng; S.P[p.eng] = [...p.p]; if (p.env) S.env = [...p.env]; if (p.fx) { S.fxon = FX.map((_, i) => i === p.fx[0] && p.fx[2]); S.FX[p.fx[0]] = [...p.fx[1]]; }
+  if (p.audio) { if (p.eng === 5) S.kit = { d: p.audio, slots: p.slots }; else S.smp = { d: p.audio }; put('kv', p.eng === 5 ? 'kit' : 'smp', p.eng === 5 ? S.kit : S.smp); loadAudio(p.eng === 5, p.audio, p.slots); }
+  fxed = -1; page = 'sound'; sync(); ui(); $('#dlg').close();
+}
+$('#presets').onclick = () => {
+  const l = el('div', { className: 'pl' }), mine = lib.map((p, i) => ({ ...p, i }));
+  for (const p of [...mine, ...FACT]) l.append(el('button', { onclick: () => usePreset(p) }, p.name, el('small', { textContent: ENG[p.eng].n + (p.i != null ? ', yours' : '') })));
+  const saveB = el('button', { className: 'go', textContent: 'Save current sound', onclick: () => { const n = lib.filter((p) => p.own).length + 1; const p = { own: true, name: ENG[S.eng].n + ' ' + n, eng: S.eng, p: [...S.P[S.eng]], env: [...S.env] }; if (S.eng === 5 && S.kit) { p.audio = S.kit.d; p.slots = S.kit.slots; } if (S.eng === 6 && S.smp) p.audio = S.smp.d; lib.unshift(p); put('kv', 'lib', lib); toast('Saved as ' + p.name); $('#dlg').close(); } });
+  sheet('Presets', l, el('div', { className: 'act' }, saveB, el('button', { textContent: 'Close', onclick: () => $('#dlg').close() })));
+};
+
+/* ---- keyboard ---- */
+const WN = [0, 2, 4, 5, 7, 9, 11], NM = ['C', 'C sharp', 'D', 'D sharp', 'E', 'F', 'F sharp', 'G', 'G sharp', 'A', 'A sharp', 'B'];
+for (let i = 0; i < 14; i++) $('#keys').append(el('div', { className: 'w', textContent: i % 7 ? '' : 'C' }));
+$$('.w').forEach((k, i) => k.dataset.n = WN[i % 7] + 12 * Math.floor(i / 7));
+[1, 2, 4, 5, 6, 8, 9, 11, 12, 13].forEach((i) => { const k = el('div', { className: 'k' }); k.style.left = i / 14 * 100 + '%'; k.dataset.n = WN[(i - 1) % 7] + 12 * Math.floor((i - 1) / 7) + 1; $('#keys').append(k); });
+const ROOTS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const SCALES = [['Off', null], ['Major', [0, 2, 4, 5, 7, 9, 11]], ['Minor', [0, 2, 3, 5, 7, 8, 10]], ['Harmonic', [0, 2, 3, 5, 7, 8, 11]], ['Dorian', [0, 2, 3, 5, 7, 9, 10]], ['Phrygian', [0, 1, 3, 5, 7, 8, 10]], ['Lydian', [0, 2, 4, 6, 7, 9, 11]], ['Mixolydian', [0, 2, 4, 5, 7, 9, 10]],
+  ['Penta maj', [0, 2, 4, 7, 9]], ['Penta min', [0, 3, 5, 7, 10]], ['Blues', [0, 3, 5, 6, 7, 10]], ['Whole tone', [0, 2, 4, 6, 8, 10]]];
+// a number is how many notes to stack inside the scale; a list is a fixed shape in semitones
+const CHORDS = [['Off', null], ['Triad', 3], ['7th', 4], ['9th', 5], ['Major', [0, 4, 7]], ['Minor', [0, 3, 7]], ['Minor 7', [0, 3, 7, 10]], ['Dom 7', [0, 4, 7, 10]], ['Sus 2', [0, 2, 7]], ['Sus 4', [0, 5, 7]], ['Dim', [0, 3, 6]], ['Power', [0, 7, 12]]];
+const drums = () => S.eng === 5, scaleOf = () => drums() ? null : SCALES[S.scale.t][1], inScale = (n) => { const s = scaleOf(); return !s || s.includes((((n - S.scale.r) % 12) + 12) % 12); };
+function notes(n) {
+  if (drums()) return [48 + n - base()]; // same 24 sounds in every octave
+  while (!inScale(n)) n--;
+  const c = CHORDS[S.chord][1]; if (!c) return [n];
+  if (Array.isArray(c)) return c.map((i) => n + i);
+  const s = scaleOf(), M = s || SCALES[1][1], r = s ? S.scale.r : n % 12, rel = n - r, o = Math.floor(rel / 12), d = M.indexOf(rel - o * 12);
+  return Array.from({ length: c }, (_, i) => { const q = d + i * 2; return r + 12 * (o + Math.floor(q / M.length)) + M[q % M.length]; });
+}
+const held = new Map(), cnt = {}, base = () => 48 + S.oct * 12;
+function light() { const on = new Set(), co = new Set(sq.on ? sqn.map((n) => n - (drums() ? 48 : base())) : []); for (const h of held.values()) if (h.k != null) { on.add(h.k); h.ns.forEach((n) => co.add(n - base())); } $$('#keys [data-n]').forEach((k) => { const n = +k.dataset.n; k.classList.toggle('on', on.has(n)); k.classList.toggle('co', !on.has(n) && co.has(n)); }); }
+const stop = (h) => { if (!h.mute) h.ns.forEach((n) => { if (--cnt[n] <= 0) { cnt[n] = 0; send({ k: 'off', n }); } }); };
+function press(id, k, v) {
+  const old = held.get(id); if (old && old.k === k) return;
+  if (k == null) { if (old && old.k != null) stop(old); held.set(id, { k: null }); feed(); light(); return; }
+  const ns = notes(base() + k); if (old && old.k != null) { if (old.ns.join() === ns.join()) { old.k = k; light(); return; } stop(old); }
+  const fresh = ![...held.values()].some((h) => h.k != null), m = S.sq.m, mute = sq.on && !sq.write && (LIST(m) && m ? !S.sq.auto : true);
+  held.set(id, { k, ns, mute });
+  if (mute) { if (LIST(m)) { if (!drums()) { sq.tr = base() + k - (m ? base() : 48); seqSend(); } feed(); } else if (m === 5) { duoKey(k); } else { if (fresh) sq.keep = []; feed(); } }
+  else { for (const n of ns) { cnt[n] = (cnt[n] || 0) + 1; send({ k: 'on', n, v: ns.length > 1 ? v * .72 : v }); } if (sq.write && S.sq.m === 0) { S.sq.steps[sq.at] = [...ns]; move(1); } }
+  light();
+}
+function release(id) { const h = held.get(id); held.delete(id); if (h && h.k != null) stop(h); feed(); light(); }
+/* ---- sequencers: settings live here, timing lives in worklet.js ---- */
+const MODES = ['Steps', 'Grid', 'Arp', 'Rain', 'Draw', 'Duo'], ORDER = [0, 1, 4, 5, 2, 3], LIST = (m) => m < 2 || m === 4;
+const TRIGS = [['All', []], ['1 of 2', [1, 0]], ['3 of 4', [1, 1, 0, 1]], ['3 in 8', [1, 0, 0, 1, 0, 0, 1, 0]], ['5 in 8', [1, 0, 1, 1, 0, 1, 1, 0]], ['Bursts', [1, 1, 1, 0, 0, 0, 1, 0]]], WAYS = ['Forward', 'Reverse', 'Both', 'Random'], ADDS = [['None', 0], ['Octave', 12], ['Fifth', 7], ['Ninth', 14]];
+const RATES = [['1/4', 1], ['1/8', .5], ['1/8 T', 1 / 3], ['1/16', .25], ['1/16 T', 1 / 6], ['1/32', .125]], FALLS = [['Drizzle', [3, 4, 5, 7, 6, 8, 9, 11]], ['Shower', [2, 3, 4, 5, 3, 4, 5, 6]], ['Slow', [8, 11, 13, 16, 9, 12, 14, 15]], ['Even', [4, 8, 4, 8, 4, 8, 4, 8]]];
+const DROW = [0, 2, 3, 4, 6, 8, 11, 14], DNAME = ['Kick', 'Snare', 'Rim', 'Clap', 'Hat', 'Open', 'Tom', 'Bell'];
+const sq = { on: false, write: false, at: 0, tr: 0, keep: [], duo: [], sel: 0 }; let sqi = -1, sqn = [], rip = [];
+const snap = (n) => { if (!drums()) while (!inScale(n)) n--; return n; };
+const rowNote = (r) => { if (drums()) return 48 + DROW[r]; const sc = scaleOf(), M = sc || SCALES[8][1], b = base() + (sc ? S.scale.r : 0); return b + 12 * Math.floor(r / M.length) + M[r % M.length]; };
+const bits = () => drums() ? S.sq.drum : S.sq.tune;
+function seqSend() {
+  const q = S.sq, m = q.m, steps = m === 0 ? q.steps.map((x) => x.map((n) => n < 0 ? -1 : snap(n + sq.tr))) : m === 1 ? Array.from({ length: 16 }, (_, i) => bits().flatMap((b, r) => b >> i & 1 ? notes(rowNote(r) + (drums() ? 0 : sq.tr)) : [])) : m === 4 ? q.line.slice(0, q.pts ? 16 : 32).map((y) => y < 0 ? [] : notes(rowNote(drums() ? y % 8 : y) + (drums() ? 0 : sq.tr))) : [];
+  send({ k: 'seq', v: { on: sq.on, kind: LIST(m) ? 'list' : m === 2 ? 'arp' : m === 5 ? 'duo' : 'rain', steps, len: m === 4 ? steps.length : q.len, need: !q.auto, mode: q.mode, trig: m === 0 || m === 2 ? TRIGS[q.trig][1] : [], add: ADDS[q.add][1], rate: SR * 60 / S.bpm * RATES[q.rate][1], swing: [0, .16, .33][q.swing], gate: [.25, .55, .95][q.gate], dir: q.dir, oct: q.oct + 1, lens: FALLS[q.fall][1], chance: [1, .75, .5][q.chance], bounce: q.bounce } });
+  if (m === 5) duoSend(false);
+}
+// Duo: a level per step. 0 rest, 1 the key itself, 2 an octave up, 3 a fifth up
+const WK = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23], duoLane = (w) => ({ id: w, steps: S.sq.duo[w].map((l) => l ? notes(base() + WK[w] + (drums() ? 0 : [0, 0, 12, 7][l])) : []) });
+const duoSend = (fresh) => send({ k: 'duo', fresh, lanes: sq.duo.map(duoLane) }), white = (k) => WK.includes(k) ? WK.indexOf(k) : WK.indexOf(k - 1);
+function duoKey(k) { const w = white(k); sq.sel = w; if (sq.duo.includes(w)) { if (S.sq.hold) sq.duo = sq.duo.filter((x) => x !== w); } else sq.duo = [...sq.duo, w].slice(-2); duoSend(true); dirty = true; }
+function feed() {
+  if (!sq.on) return;
+  if (LIST(S.sq.m)) { send({ k: 'held', ns: [...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []) }); return; }
+  if (S.sq.m === 5) { if (!S.sq.hold) { const d = [...held.values()].filter((h) => h.k != null && h.mute).map((h) => white(h.k)), n = sq.duo.filter((w) => d.includes(w)); if (n.length !== sq.duo.length) { sq.duo = n; duoSend(false); dirty = true; } } return; }
+  const now = [...new Set([...held.values()].flatMap((h) => h.k != null && h.mute ? h.ns : []))]; if (S.sq.hold) { sq.keep = [...new Set([...sq.keep, ...now])]; } else sq.keep = now; send({ k: 'held', ns: sq.keep }); dirty = true; }
+const move = (d) => { sq.at = (sq.at + d + S.sq.len) % S.sq.len; seqSend(); ui(); };
+function run(on) { [...held.keys()].forEach(release); sq.on = on; sq.keep = []; sq.duo = []; sqi = -1; sqn = []; if (on && S.sq.m !== 0) sq.write = false; send({ k: 'held', ns: [] }); send({ k: 'duo', lanes: [] }); seqSend(); light(); ui(); if (on && !(LIST(S.sq.m) && S.sq.auto)) toast(S.sq.hold && !LIST(S.sq.m) ? 'Tap notes on the keyboard' : 'Hold notes on the keyboard'); }
+const cyc = (label, names, key, after) => el('button', { onclick: () => { S.sq[key] = (S.sq[key] + 1) % names.length; after?.(); seqSend(); ui(); } }, el('small', { textContent: label }), names[S.sq[key]]);
+const act = (t, f, on) => { const b = el('button', { textContent: t, onclick: f }); if (on != null) b.setAttribute('aria-pressed', on); return b; };
+$('#seq').onclick = () => run(!sq.on);
+function sqUi() {
+  const q = S.sq, m = q.m; $('#seq').setAttribute('aria-pressed', sq.on); $('#screen').classList.toggle('sq', page === 'seq' && fxed < 0); if (page !== 'seq') return; if (fxed < 0) $('#sname').textContent = MODES[m];
+  const go = act(sq.on ? 'Stop' : 'Run', () => run(!sq.on), sq.on); go.className = 'run';
+  $('#sqm').replaceChildren(...ORDER.map((i) => act(MODES[i], () => { q.m = i; sq.write = false; sq.tr = 0; run(sq.on); }, i === m)), go);
+  const len = el('button', { onclick: () => { q.len = q.len >= 16 ? 4 : q.len + 1; sq.at %= q.len; seqSend(); ui(); } }, el('small', { textContent: 'Length' }), String(q.len)), hold = act('Hold', () => { q.hold = !q.hold; if (!q.hold) { sq.keep = []; feed(); } ui(); }, q.hold);
+  const auto = act('Hold', () => { q.auto = !q.auto; sq.tr = 0; seqSend(); ui(); toast(q.auto ? 'Plays by itself' : 'Plays while you hold a key, in that key'); }, q.auto), way = () => cyc('Direction', WAYS, 'dir'), trig = () => cyc('Pattern', TRIGS.map((x) => x[0]), 'trig'); if (LIST(m) && q.dir > 3) q.dir = 0;
+  const own = m === 0 ? [act('Write', () => { sq.write = !sq.write; if (sq.write) { [...held.keys()].forEach(release); toast('Play keys to fill the steps'); } ui(); }, sq.write), act('Rest', () => { q.steps[sq.at] = []; move(1); }), act('Tie', () => { q.steps[sq.at] = [-1]; move(1); }), act('Back', () => { sq.at = (sq.at - 1 + q.len) % q.len; q.steps[sq.at] = []; move(0); }), act('Clear', () => { q.steps = q.steps.map(() => []); sq.at = 0; sq.tr = 0; seqSend(); ui(); }), len, trig(), way(), auto]
+    : m === 1 ? [act('Clear', () => { bits().fill(0); seqSend(); ui(); }), len, way(), auto]
+    : m === 4 ? [act('Clear', () => { q.line.fill(-1); seqSend(); ui(); }), cyc('Points', ['32', '16'], 'pts'), way(), auto]
+    : m === 5 ? [act('Clear key', () => { q.duo[sq.sel].fill(0); seqSend(); ui(); }), hold, cyc('Two keys', ['Join', 'Replace', 'Fill in'], 'mode')]
+    : m === 2 ? [hold, cyc('Order', ['Up', 'Down', 'Bounce', 'Random', 'Played'], 'dir'), cyc('Octaves', ['1', '2', '3'], 'oct'), cyc('Add', ADDS.map((x) => x[0]), 'add'), trig()]
+    : [hold, cyc('Rain', FALLS.map((f) => f[0]), 'fall'), cyc('Chance', ['100 %', '75 %', '50 %'], 'chance'), cyc('Bounce', ['None', 'One', 'Two'], 'bounce')];
+  $('#sqc').classList.toggle('dense', own.length > 6);
+  $('#sqc').replaceChildren(...own, cyc('Rate', RATES.map((x) => x[0]), 'rate'), cyc('Swing', ['None', 'Light', 'Heavy'], 'swing'), cyc('Gate', ['Short', 'Medium', 'Long'], 'gate'));
+}
+const shown = () => sq.duo.length ? sq.duo : [sq.sel];
+{ const c = $('#sq'); let paintOn = null, last = ''; const cell = (e) => { const b = c.getBoundingClientRect(), l = S.sq.m === 1 ? 46 : 0; return [Math.floor((e.clientX - b.left - l) / (b.width - l) * 16), 7 - Math.floor((e.clientY - b.top) / b.height * 8)]; };
+  const line = (e) => { const b = c.getBoundingClientRect(), n = S.sq.pts ? 16 : 32, x = Math.max(0, Math.min(n - 1, Math.floor((e.clientX - b.left) / b.width * n))), y = Math.max(-1, Math.min(14, 14 - Math.floor((e.clientY - b.top) / (b.height * .94) * 15))), a = last === '' ? x : last, d = Math.sign(x - a) || 1; for (let i = a; i !== x + d; i += d) S.sq.line[i] = y; last = x; seqSend(); dirty = true; };
+  const dab = (e) => { if (S.sq.m === 4) return line(e); const [x, y] = cell(e), g = bits(); if (x < 0 || x > 15 || y < 0 || y > 7 || last === x + ',' + y) return; last = x + ',' + y; if (paintOn == null) paintOn = !(g[y] >> x & 1); g[y] = paintOn ? g[y] | 1 << x : g[y] & ~(1 << x); seqSend(); dirty = true; };
+  c.onpointerdown = (e) => { if (S.sq.m === 5) { const b = c.getBoundingClientRect(), x = Math.floor((e.clientX - b.left - 46) / (b.width - 46) * 16), w = shown()[e.clientY - b.top > b.height / 2 ? 1 : 0]; if (w == null) return; sq.sel = w; if (x >= 0 && x < 16) { S.sq.duo[w][x] = (S.sq.duo[w][x] + 1) % (drums() ? 2 : 4); seqSend(); } ui(); } else if (S.sq.m === 1 || S.sq.m === 4) { c.setPointerCapture(e.pointerId); paintOn = null; last = ''; dab(e); } else if (S.sq.m === 0) { const x = cell(e)[0]; if (x >= 0 && x < S.sq.len) { sq.at = x; if (!sq.write) { sq.write = true; toast('Writing from step ' + (x + 1)); } ui(); } } };
+  c.onpointermove = (e) => c.hasPointerCapture(e.pointerId) && dab(e); c.onpointerup = () => save(); }
+function drawSeq() {
+  const c = $('#sq'), g = c.getContext('2d'), W = c.width, H = c.height, k = Math.min(2, devicePixelRatio || 1), m = S.sq.m, q = S.sq, box = (x, y, w, h, f, r = 6) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, r * k); g.fill(); };
+  if (!W || !H) return false; g.clearRect(0, 0, W, H); g.font = `600 ${13 * k}px "Familjen Grotesk",sans-serif`; g.textBaseline = 'middle'; g.textAlign = 'center';
+  if (m === 0) { const w = W / 16, all = q.steps.flat().filter((n) => n >= 0), lo = Math.min(...all, 60) - 1, hi = Math.max(...all, 60) + 1;
+    q.steps.forEach((ns, i) => { const on = sq.on && sqi === i; g.globalAlpha = i < q.len ? 1 : .25; box(i * w + 2 * k, 0, w - 4 * k, H - 22 * k, on ? '#F2B632' : i % 4 ? '#1E2123' : '#2C3033'); if (sq.write && sq.at === i) { g.strokeStyle = '#F1F3F0'; g.lineWidth = 3 * k; g.stroke(); }
+      if (ns[0] === -1) box(i * w - 2 * k, H / 2 - 13 * k, w - 2 * k, 5 * k, '#B9A5F0', 3); else for (const n of ns) box(i * w + 7 * k, (H - 34 * k) * (1 - (n - lo) / (hi - lo)) , w - 14 * k, 10 * k, on ? '#1B211F' : '#B9A5F0', 5); g.fillStyle = '#F1F3F0'; g.fillText(ns[0] === -1 ? 'tie' : ns.length ? ROOTS[ns[0] % 12] : '·', i * w + w / 2, H - 9 * k); }); g.globalAlpha = 1; return false; }
+  if (m === 1) { const l = 46 * k, w = (W - l) / 16, h = H / 8, b = bits();
+    for (let r = 0; r < 8; r++) { const y = (7 - r) * h; g.fillStyle = '#F1F3F0'; g.textAlign = 'left'; g.fillText(drums() ? DNAME[r] : ROOTS[rowNote(r) % 12], 0, y + h / 2); for (let i = 0; i < 16; i++) { g.globalAlpha = i < q.len ? 1 : .25; const on = b[r] >> i & 1, now = sq.on && sqi === i; box(l + i * w + 1.5 * k, y + 1.5 * k, w - 3 * k, h - 3 * k, on ? now ? '#F2B632' : '#B9A5F0' : now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 5); } } g.globalAlpha = 1; return false; }
+  if (m === 4) { const n = q.pts ? 16 : 32, w = W / n, h = H * .94 / 15; // one line, drawn with a finger, read from left to right
+    for (let i = 0; i < n; i++) { if (sq.on && sqi === i) box(i * w, 0, w, H, '#2C3033', 4); if (i % 4 === 0) { g.fillStyle = '#26292B'; g.fillRect(i * w, 0, 2 * k, H); } }
+    g.strokeStyle = '#B9A5F0'; g.lineWidth = 5 * k; g.lineJoin = g.lineCap = 'round'; g.beginPath(); let up = true; for (let i = 0; i < n; i++) { const y = q.line[i]; if (y < 0) { up = true; continue; } const X = (i + .5) * w, Y = (14 - y + .5) * h; up ? g.moveTo(X, Y) : g.lineTo(X, Y); up = false; } g.stroke();
+    for (let i = 0; i < n; i++) if (q.line[i] >= 0) { const now = sq.on && sqi === i; g.fillStyle = now ? '#F2B632' : '#F1F3F0'; g.beginPath(); g.arc((i + .5) * w, (14 - q.line[i] + .5) * h, (now ? 9 : 4) * k, 0, 7); g.fill(); } return false; }
+  if (m === 5) { const l = 46 * k, w = (W - l) / 16, L = shown(), h = H / 2; // two ribbons, one per key; taller blocks are higher notes
+    for (let r = 0; r < 2; r++) { const id = L[r], y0 = r * h; g.fillStyle = id === sq.sel ? '#F2B632' : '#F1F3F0'; g.textAlign = 'left'; g.fillText(id == null ? '' : ROOTS[(base() + WK[id]) % 12] + (id > 6 ? ' +' : ''), 0, y0 + h / 2);
+      for (let i = 0; i < 16; i++) { const v = id == null ? 0 : q.duo[id][i], now = sq.on && sq.duo.length && sqi === i; g.globalAlpha = id == null ? .35 : 1; box(l + i * w + 2 * k, y0 + 4 * k, w - 4 * k, h - 8 * k, now ? '#5A5470' : i % 4 ? '#1E2123' : '#2C3033', 8); if (v) { const z = (h - 8 * k) * [0, .4, 1, .7][v]; box(l + i * w + 2 * k, y0 + h - 4 * k - z, w - 4 * k, z, now ? '#F2B632' : '#B9A5F0', 8); } } } g.globalAlpha = 1; return false; }
+  const ns = sq.keep; if (!sq.on || !ns.length) { g.fillStyle = '#F1F3F0'; g.font = `600 ${17 * k}px "Familjen Grotesk",sans-serif`; g.fillText(!sq.on ? 'Press Run, then play some notes' : q.hold ? 'Tap a few notes' : 'Hold a few notes', W / 2, H / 2); return false; }
+  if (m === 2) { const p = q.dir === 4 ? [...ns] : [...ns].sort((a, b) => a - b), a = []; for (let o = 0; o <= q.oct; o++) for (const n of p) { a.push(n + 12 * o); if (q.add) a.push(n + 12 * o + ADDS[q.add][1]); } const lo = Math.min(...a), hi = Math.max(...a, lo + 1), w = Math.min(W / a.length, 90 * k), x0 = (W - w * a.length) / 2;
+    a.forEach((n, i) => { const y = H - (n - lo) / (hi - lo) * (H - 50 * k) - 32 * k; box(x0 + i * w + 3 * k, y, w - 6 * k, H - y, i === sqi ? '#F2B632' : '#B9A5F0', 10); g.fillStyle = '#1B211F'; g.fillText(ROOTS[n % 12], x0 + i * w + w / 2, y + 16 * k); }); return false; }
+  const t = performance.now(), n = Math.min(8, ns.length), w = W / n, G = H - 26 * k; g.strokeStyle = '#F1F3F0'; rip = rip.filter((r) => t - r.t < 900); // rain: a drop per note, and rings where it lands
+  g.lineWidth = 2 * k; g.beginPath(); g.moveTo(0, G); g.lineTo(W, G); g.stroke();
+  for (let d = 0; d < n; d++) { const x = w * (d + .5), l = rip.filter((r) => r.d === d); for (const r of l) { const a = (t - r.t) / 900; g.globalAlpha = 1 - a; g.lineWidth = 3 * k; g.beginPath(); g.ellipse(x, G, 8 * k + a * w * .42, 3 * k + a * 13 * k, 0, 0, 7); g.stroke(); } g.globalAlpha = 1;
+    const e = l.length ? Math.min(1, (t - l[l.length - 1].t) / 420) : 1, y = 14 * k + (G - 40 * k) * (1 - e) , R = 9 * k; g.fillStyle = e < 1 ? '#F2B632' : '#F1F3F0'; g.beginPath(); g.moveTo(x, y - R * 1.6); g.quadraticCurveTo(x + R * 1.3, y + R * .2, x, y + R); g.quadraticCurveTo(x - R * 1.3, y + R * .2, x, y - R * 1.6); g.fill(); g.fillStyle = '#F1F3F0'; g.fillText(ROOTS[ns[d] % 12], x, H - 9 * k); }
+  return rip.length > 0;
+}
+function keysUi() {
+  const s = scaleOf(); $$('#keys [data-n]').forEach((k) => { const n = base() + +k.dataset.n; k.classList.toggle('out', !inScale(n)); k.classList.toggle('root', !!s && n % 12 === S.scale.r); });
+  const lo = 3 + S.oct; $('#ov').textContent = `C${lo} – B${lo + 1}`; $('#ou').disabled = S.oct >= 3; $('#od').disabled = S.oct <= -2;
+  const t = S.scale.t; $('#scale b').textContent = t ? ROOTS[S.scale.r] + ' ' + SCALES[t][0] : 'Off'; $('#chord b').textContent = CHORDS[S.chord][0];
+  $('#scale').classList.toggle('set', t > 0 && !drums()); $('#chord').classList.toggle('set', S.chord > 0 && !drums()); $('#scale').disabled = $('#chord').disabled = drums();
+}
+const choose = (cls, names, get, set) => { const g = el('div', { className: 'opt ' + cls }), mark = () => [...g.children].forEach((b, i) => b.setAttribute('aria-pressed', i === get())); names.forEach((n, i) => g.append(el('button', { textContent: n, onclick: () => { [...held.keys()].forEach(release); set(i); mark(); seqSend(); ui(); } }))); mark(); return g; };
+const done = () => el('div', { className: 'act' }, el('button', { className: 'go', textContent: 'Done', onclick: () => $('#dlg').close() }));
+$('#scale').onclick = () => sheet('Scale', el('p', { textContent: 'Keys outside the scale turn dark and play the nearest scale note below.' }), choose('r', ROOTS, () => S.scale.r, (i) => { S.scale.r = i; }), choose('', SCALES.map((x) => x[0]), () => S.scale.t, (i) => S.scale.t = i), done());
+$('#chord').onclick = () => sheet('Chords', el('p', { textContent: 'One key plays a whole chord. Triad, 7th and 9th follow your scale. The others keep the same shape on every key.' }), choose('', CHORDS.map((x) => x[0]), () => S.chord, (i) => S.chord = i), done());
+const at = (e) => { const k = document.elementFromPoint(e.clientX, e.clientY)?.closest('#keys [data-n]'); if (!k) return [null, 0]; const r = k.getBoundingClientRect(); return [+k.dataset.n, .5 + .5 * Math.min(1, Math.max(0, (e.clientY - r.top) / r.height * 1.2))]; };
+$('#keys').onpointerdown = (e) => { e.preventDefault(); try { e.target.releasePointerCapture(e.pointerId); } catch (x) {} held.set(e.pointerId, { k: null }); press(e.pointerId, ...at(e)); };
+addEventListener('pointermove', (e) => { if (held.has(e.pointerId)) press(e.pointerId, ...at(e)); });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => held.has(e.pointerId) && release(e.pointerId));
+$('#keys').addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); addEventListener('contextmenu', (e) => e.preventDefault()); addEventListener('gesturestart', (e) => e.preventDefault());
+addEventListener('blur', () => { [...held.keys()].forEach(release); if (!sq.on) send({ k: 'panic' }); });
+const PC = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'];
+addEventListener('keydown', (e) => { if (!node || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('#dlg').open) return; const i = PC.indexOf(e.code); if (i >= 0) press(e.code, i, .85); else if (e.code === 'KeyZ') oct(-1); else if (e.code === 'KeyX') oct(1); else if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); $('#play').click(); } });
+addEventListener('keyup', (e) => held.has(e.code) && release(e.code));
+const oct = (d) => { [...held.keys()].forEach(release); S.oct = Math.max(-2, Math.min(3, S.oct + d)); seqSend(); ui(); }; $('#ou').onclick = () => oct(1); $('#od').onclick = () => oct(-1);
+
+/* ---- transport ---- */
+$('#play').onclick = () => send({ k: 'play', on: !playing }); $('#rec').onclick = () => { if (!recording) { if (rev) { rev = false; send({ k: 'rev', on: false }); } if (S.trk[S.arm].mute) toast(`Track ${S.arm + 1} is muted: you will not hear it back`); } send({ k: 'rec', on: !recording }); };
+$('#home').onclick = () => { send({ k: 'seek', p: S.loop.on ? S.loop.a : 0 }); }; $('#undo').onclick = () => { send({ k: 'undo' }); toast('Last tape change undone'); };
+const bpm = (d) => { S.bpm = Math.max(40, Math.min(220, S.bpm + d)); send({ k: 'click', on: S.click, bpm: S.bpm }); seqSend(); ui(); };
+for (const [id, d] of [['#bpmup', 1], ['#bpmdn', -1]]) { let h; const b = $(id), stop = () => clearInterval(h); b.onclick = () => bpm(d); b.onpointerdown = () => { stop(); let w = 0; h = setInterval(() => ++w > 4 && bpm(d), 90); }; b.onpointerup = b.onpointerleave = b.onpointercancel = stop; }
+$('#click').onclick = () => { S.click = !S.click; bpm(0); };
+$$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go)); $('#mini').onclick = () => go('tape');
+const go = (v) => { document.body.dataset.view = v; size(); dirty = true; };
+
+/* ---- tape screen ---- */
+for (let t = 0; t < NT; t++) {
+  const k = () => S.trk[t], upd = () => { send({ k: 'trk', t, v: { ...k() } }); ui(); };
+  $('#heads').append(el('div', { className: 'hd' },
+    el('button', { className: 'n', textContent: t + 1, ariaLabel: 'Arm track ' + (t + 1), onclick: () => { S.arm = t; send({ k: 'arm', t }); ui(); } }),
+    el('button', { className: 'm', textContent: 'Mute', onclick: () => { k().mute = !k().mute; upd(); } }), el('button', { className: 's', textContent: 'Solo', onclick: () => { k().solo = !k().solo; upd(); } }),
+    el('button', { className: 'v', ariaLabel: 'Volume and pan, track ' + (t + 1), onclick: () => {
+      const r = (n, min, max, v, f) => { const i = el('input', { type: 'range', min, max }); i.value = v; i.oninput = () => { f(+i.value); upd(); }; return el('label', {}, el('span', { textContent: n }), i); };
+      sheet('Track ' + (t + 1), r('Volume', 0, 125, k().g * 100, (v) => k().g = v / 100), r('Pan', -100, 100, k().pan * 100, (v) => k().pan = Math.abs(v) < 6 ? 0 : v / 100),
+        el('div', { className: 'act' }, el('button', { textContent: 'Erase track', onclick: () => { send({ k: 'clear', t }); $('#dlg').close(); toast(`Track ${t + 1} erased. Undo brings it back`); } }), el('button', { className: 'go', textContent: 'Done', onclick: () => $('#dlg').close() }))); } })));
+}
+const loopSend = () => { send({ k: 'loop', ...S.loop }); ui(); };
+$('#loop').onclick = () => { S.loop.on = !S.loop.on; loopSend(); };
+const edit = (k) => () => { send({ k, t: S.arm, a: Math.floor(S.loop.a), b: Math.floor(S.loop.b) }); }; $('#cut').onclick = edit('cut'); $('#lift').onclick = edit('lift');
+$('#paste').onclick = () => { send({ k: 'paste', t: S.arm }); toast(`Pasted on track ${S.arm + 1}`); }; $('#rev').onclick = () => { rev = !rev; send({ k: 'rev', on: rev }); $('#rev').setAttribute('aria-pressed', rev); };
+$('#speed').oninput = (e) => { let v = +e.target.value; if (Math.abs(v - 100) < 4) v = 100; S.speed = v / 100; send({ k: 'speed', v: S.speed }); ui(); };
+$('#zoom').onclick = () => { view.n = view.n < SR * 120 ? SR * 120 : view.n < SR * SECS ? SR * SECS : SR * 30; view.a = 0; ui(); };
+{ const c = $('#lc'); let x0 = 0, a0 = 0, drag = false; const P = (e) => { const r = c.getBoundingClientRect(); return Math.max(0, Math.min(SR * SECS - 1, view.a + (e.clientX - r.left) / r.width * view.n)); };
+  const beat = (p) => { const b = SR * 60 / S.bpm; return S.click ? Math.round(p / b) * b : p; };
+  c.onpointerdown = (e) => { c.setPointerCapture(e.pointerId); x0 = e.clientX; a0 = P(e); drag = false; };
+  c.onpointermove = (e) => { if (!c.hasPointerCapture(e.pointerId)) return; if (Math.abs(e.clientX - x0) > 10) drag = true; if (drag) { const a = beat(Math.min(a0, P(e))), b = beat(Math.max(a0, P(e))); S.loop.a = Math.floor(a); S.loop.b = Math.floor(Math.max(b, a + 4410)); dirty = true; } };
+  c.onpointerup = (e) => { if (drag) loopSend(); else { send({ k: 'seek', p: P(e) }); const r = c.getBoundingClientRect(), t = Math.floor((e.clientY - r.top) / r.height * NT); if (t !== S.arm && t >= 0 && t < NT && !recording) { S.arm = t; send({ k: 'arm', t }); ui(); } } }; }
+
+/* ---- drawing ---- */
+let dirty = true;
+const fit = (c) => { const r = c.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * k), h = Math.round(r.height * k); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } };
+const size = () => ['#wave', '#mc', '#lc', '#sq'].forEach((s) => $(s).getClientRects().length && fit($(s)));
+new ResizeObserver(() => { size(); dirty = true; }).observe($('main'));
+function lanes(c, a, n, full) {
+  const g = c.getContext('2d'), W = c.width, H = c.height, gap = full ? 4 * Math.min(2, devicePixelRatio || 1) : 2, h = (H - gap * 7) / 8, X = (p) => (p - a) / n * W; g.clearRect(0, 0, W, H);
+  const step = full ? 3 : 1;
+  for (let t = 0; t < NT; t++) {
+    const y = t * (h + gap); g.fillStyle = full ? '#1C1F21' : '#2A2E30'; g.beginPath(); g.roundRect(0, y, W, h, full ? 12 : 2); g.fill();
+    g.globalAlpha = S.trk[t].mute ? .35 : 1; g.fillStyle = t === S.arm ? '#F2B632' : '#A9C2B9';
+    for (let x = 0; x < W; x += step) { const p = a + x / W * n, p2 = a + (x + step) / W * n; if (p2 >= SR * SECS) break; let m = 0, has = false; const w = SR / BINS;
+      for (let q = Math.floor(p / w), e = Math.max(q + 1, Math.min(q + 40, Math.floor(p2 / w))); q < e; q++) { const b = peaks[t][Math.floor(q / BINS)]; if (b) { has = true; if (b[q % BINS] > m) m = b[q % BINS]; } }
+      if (has && m > 3) { if (full) { const z = Math.max(2, m / 255 * (h - 6)); g.fillRect(x, y + (h - z) / 2, step - 1, z); } else g.fillRect(x, y, 1, h); } }
+    if (recording && t === S.arm && pos > recFrom) { g.globalAlpha = .35; g.fillStyle = '#F0603C'; g.fillRect(X(recFrom), y, X(pos) - X(recFrom), h); } g.globalAlpha = 1;
+  }
+  if (full) { g.strokeStyle = S.loop.on ? '#B9A5F0' : '#6C7478'; g.lineWidth = S.loop.on ? 5 : 3; g.setLineDash([12, 8]); g.beginPath(); g.roundRect(X(S.loop.a), 2, X(S.loop.b) - X(S.loop.a), H - 4, 14); g.stroke(); g.setLineDash([]); }
+  g.fillStyle = '#E9F2EC'; g.fillRect(X(pos) - 2, 0, full ? 5 : 4, H);
+}
+let sm = new Float32Array(7);
+function frame() {
+  requestAnimationFrame(frame); if (!dirty) return; dirty = false; const v = document.body.dataset.view;
+  if (v === 'play') {
+    $('#mt').textContent = fmt(pos); if ($('#mc').width) lanes($('#mc'), 0, SR * SECS, false);
+    if ($('#screen').classList.contains('sq')) { size(); if (drawSeq()) dirty = true; return; }
+    const c = $('#wave'), g = c.getContext('2d'), W = c.width, H = c.height; if (!W || !H) return; g.clearRect(0, 0, W, H); g.lineCap = 'round';
+    for (let i = 0; i < 7; i++) { g.lineWidth = i === 3 ? 7 : 2.5; g.strokeStyle = i === 3 ? '#F1F3F0' : '#B9A5F0'; g.beginPath(); for (let x = 0; x < 128; x++) { const e = Math.sin(Math.PI * x / 127), y = H / 2 + (i - 3) * H * .06 + e * H * .27 * Math.tanh(2.4 * (wv[Math.min(127, Math.max(0, x + (i - 3) * 3))] || 0)) + e * H * .03 * Math.sin(x / 14 + i * .5); x ? g.lineTo(x / 127 * W, y) : g.moveTo(0, y); } g.stroke(); }
+  } else if (v === 'tape' && $('#lc').width) { if (view.n < SR * SECS && (pos > view.a + view.n || pos < view.a)) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
+}
+
+/* ---- import ---- */
+let found = null; const ROWS = [
+  { k: 'tape', n: 'Tape', s: (f) => f.tape.length + ' tracks, to tracks 1 to 4', e: 'Same audio', on: true }, { k: 'album', n: 'Album', s: (f) => f.album.map((a) => 'side ' + 'AB'[a.s]).join(' and ') + ', to tracks 5 to 8 in stereo', e: 'Same audio', on: false },
+  { k: 'drum', n: 'Drum kits', s: (f) => f.drum.length + ' found, sounds and slice points', e: 'Same audio', on: true }, { k: 'sample', n: 'Samples', s: (f) => f.sample.length + ' found, playable on the keyboard', e: 'Same audio', on: true },
+  { k: 'synth', n: 'Synth presets', s: (f) => f.synth.length + ' found, engine, envelope and settings', e: 'Similar sound', on: true }];
+const HINT = ['The 4 tape tracks', 'Sides A and B', 'Sounds and slice points', 'Playable on the keyboard', 'Engine, envelope and settings'];
+function rows() { $('#rows').replaceChildren(...ROWS.map((r, i) => { const has = found && found[r.k].length, b = el('input', { type: 'checkbox', checked: !!(has && r.on), disabled: !has, id: 'r' + r.k }); return el('label', { className: 'row' + (has ? '' : ' off') }, b, el('div', {}, el('b', { textContent: r.n }), el('small', { textContent: has ? r.s(found) : found ? 'None in this backup' : HINT[i] })), el('em', { textContent: r.e, className: r.k === 'synth' ? 'ap' : '' })); })); $('#doit').disabled = !found || !ROWS.some((r) => found[r.k].length); }
+async function take(files) {
+  if (!files.length) return; $('#fname').textContent = 'Reading…';
+  try { const r = await Backup.scan([...files]); found = { ...r, drum: r.presets.filter((p) => p.kind === 'drum'), sample: r.presets.filter((p) => p.kind === 'sample'), synth: r.presets.filter((p) => p.kind === 'synth') };
+    const n = r.tape.length + r.album.length + r.presets.length; $('#fname').textContent = (files.length > 1 ? files.length + ' files' : files[0].name) + (r.bad ? `. ${r.bad} could not be read` : ''); if (!n) toast('No OP-1 sounds or tape found in these files'); }
+  catch (e) { found = null; $('#fname').textContent = 'Could not read this file: ' + e.message; } rows();
+}
+$('#pick').onclick = () => $('#file').click(); $('#file').onchange = (e) => take([...e.target.files]).then(() => { $('#file').value = ''; }); addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); if (document.body.dataset.view === 'import') take([...e.dataTransfer.files]); });
+async function lay(a, ch, t) {
+  const n = Math.min(SECS, Math.ceil(a.frames / a.rate)); send({ k: 'write', t, first: true });
+  for (let c = 0; c < n; c++) { const f = Backup.pcm(a, ch, c * SR, SR), d = new Int16Array(SR); let q = false; for (let i = 0; i < f.length; i++) { d[i] = Math.max(-1, Math.min(1, f[i])) * 32767; if (d[i] > 8 || d[i] < -8) q = true; } if (q) send({ k: 'write', t, c, d }, [d.buffer]); if (c % 12 === 0) await new Promise((r) => setTimeout(r)); }
+  send({ k: 'write', t, last: true });
+}
+const TYPE = { string: 0, cluster: 1, fm: 2, pulse: 3, phase: 3, dsynth: 3, voltage: 3, digital: 4, dna: 4 }, FT = { delay: 0, spring: 1, grid: 2, nitro: 3, phone: 4, punch: 5, cwo: 6 };
+$('#doit').onclick = async () => {
+  const b = $('#doit'), want = (k) => $('#r' + k).checked, u = (v, d) => v == null ? d : Math.max(0, Math.min(1, v / 32767)); b.disabled = true; b.textContent = 'Importing…'; send({ k: 'play', on: false }); let added = 0;
+  try {
+    if (want('tape')) for (const f of found.tape) { $('#inote').textContent = `Tape, track ${f.t + 1} of 4…`; await lay(Backup.aiff(await f.bytes()), -1, f.t); }
+    if (want('album')) for (const f of found.album) { $('#inote').textContent = 'Album, side ' + 'AB'[f.s] + '…'; const a = Backup.aiff(await f.bytes()); for (const c of [0, 1]) { const t = 4 + f.s * 2 + c; await lay(a, c, t); S.trk[t].pan = c ? 1 : -1; send({ k: 'trk', t, v: { ...S.trk[t] } }); } }
+    const name = (p) => p.name.replace(/[_-]+/g, ' '), nw = [];
+    if (want('drum')) for (const p of found.drum) nw.push({ name: name(p), eng: 5, p: [.5, 1, 1, 0], audio: p.audio, slots: Backup.slots(p) });
+    if (want('sample')) for (const p of found.sample) nw.push({ name: name(p), eng: 6, p: [.5, 0, 1, 1], audio: p.audio });
+    if (want('synth')) for (const p of found.synth) { const j = p.json, kn = j.knobs || [], ad = j.adsr || [], fx = FT[j.fx_type]; nw.push({ name: name(p), eng: TYPE[j.type] ?? (/dr/.test(j.type) ? 4 : 3), p: [0, 1, 2, 3].map((i) => u(kn[i], .5)), env: [u(ad[0], .02), u(ad[1], .6), u(ad[2], .7), u(ad[3], .4)], fx: fx == null ? null : [fx, [0, 1, 2, 3].map((i) => u(j.fx_params?.[i], .4)), !!j.fx_active] }); }
+    lib = [...nw, ...lib]; added = nw.length; if (added) put('kv', 'lib', lib); ui();
+    $('#inote').textContent = `Done. ${added ? added + ' sounds are in Presets. ' : ''}The tape is on the Tape screen.`; toast('Backup imported');
+  } catch (e) { $('#inote').textContent = 'Import stopped: ' + e.message; send({ k: 'write', t: 0, last: true }); }
+  b.disabled = false; b.textContent = 'Import selection';
+};
+
+/* ---- start ---- */
+const ready = (async () => {
+  db = await open(); if (!db) toast('This browser will not save your work between visits'); try { navigator.storage?.persist?.(); } catch (e) {}
+  const kv = Object.fromEntries(await all('kv')); if (kv.state) for (const k in S) if (kv.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...kv.state.sq } : kv.state[k];
+  delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
+  for (const [key, d] of await all('chunks')) { const t = Math.floor(key / 1000), c = key % 1000; if (t < NT && c < SECS) { store[t][c] = d; peak(t, c, d); } }
+  rows(); ui(); size(); frame();
+})();
+$('#go').onclick = async () => { const b = $('#go'); b.disabled = true; b.textContent = 'Loading…'; const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { b.textContent = 'No audio here'; return; } try { await boot0(); $('#start').remove(); } catch (e) { b.disabled = false; b.textContent = 'Try again'; $('#start p').textContent = 'The sound engine could not start: ' + e.message; } };
+const boot0 = async () => { await ready; await boot(); };
+}
