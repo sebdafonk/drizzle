@@ -187,6 +187,18 @@ static void run(voice *v, int n) {
         bus[i] += x;
     }
 }
+/* the seven effects in a row, on whatever is in OL and OR. A second copy of this core uses it for the tape's stereo output */
+EX(fx_run) void fx_run(int n) {
+    static const int ORD[7] = { 3, 5, 4, 6, 2, 0, 1 };
+    for (int o = 0; o < 7; o++) {
+        int e = ORD[o]; if (!fxon[e] && fxg[e] <= 0) continue;
+        memcpy(TL, OL, sizeof TL); memcpy(TR, OR, sizeof TR);
+        switch (e) { case 0: delay_process(&dly, OL, OR, n); break; case 1: spring_process(&spr, OL, OR, n); break; case 2: grid_process(&grd, OL, OR, n); break;
+            case 3: nitro_process(&nit, OL, OR, n); break; case 4: phone_process(&pho, OL, OR, n); break; case 5: punch_process(&pun, OL, OR, n); break; case 6: cwo_process(&cwo, OL, OR, n); break; }
+        float s = fxon[e] ? .002f : -.002f;
+        for (int i = 0; i < n; i++) { float g = fxg[e] + s; g = g < 0 ? 0 : g > 1 ? 1 : g; fxg[e] = g; OL[i] = TL[i] + g * (OL[i] - TL[i]); OR[i] = TR[i] + g * (OR[i] - TR[i]); }
+    }
+}
 EX(render) void render(int n) {
     memset(TL, 0, sizeof TL); memset(VB, 0, sizeof VB); lfo += n / SR * 1.5f;
     for (int i = 0; i < NV; i++) if (V[i].on) run(&V[i], n);
@@ -200,15 +212,7 @@ EX(render) void render(int n) {
             chl += .6f * (o[0] - chl); chr_ += .6f * (o[1] - chr_); float dry = 1 - chm * .25f; OL[i] = TL[i] + VB[i] * dry + chl * chm; OR[i] = TL[i] + VB[i] * dry + chr_ * chm;
         }
     }
-    static const int ORD[7] = { 3, 5, 4, 6, 2, 0, 1 };
-    for (int o = 0; o < 7; o++) {
-        int e = ORD[o]; if (!fxon[e] && fxg[e] <= 0) continue;
-        memcpy(TL, OL, sizeof TL); memcpy(TR, OR, sizeof TR);
-        switch (e) { case 0: delay_process(&dly, OL, OR, n); break; case 1: spring_process(&spr, OL, OR, n); break; case 2: grid_process(&grd, OL, OR, n); break;
-            case 3: nitro_process(&nit, OL, OR, n); break; case 4: phone_process(&pho, OL, OR, n); break; case 5: punch_process(&pun, OL, OR, n); break; case 6: cwo_process(&cwo, OL, OR, n); break; }
-        float s = fxon[e] ? .002f : -.002f;
-        for (int i = 0; i < n; i++) { float g = fxg[e] + s; g = g < 0 ? 0 : g > 1 ? 1 : g; fxg[e] = g; OL[i] = TL[i] + g * (OL[i] - TL[i]); OR[i] = TR[i] + g * (OR[i] - TR[i]); }
-    }
+    fx_run(n);
 }
 
 ===== dsp/shim/math.h

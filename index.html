@@ -39,9 +39,11 @@
     <button id="mini" aria-label="Open the tape"><span id="mt">0:00.0</span><canvas id="mc"></canvas><span id="ma">Track 1 armed</span></button>
   </section>
   <section id="v-tape">
-    <div id="lanes"><div id="heads"></div><canvas id="lc" aria-label="Tape. Tap or drag the cursor grip to move, drag elsewhere to select. Positions stick to bar lines."></canvas></div>
+    <div id="lanes"><div id="heads"></div><canvas id="lc" aria-label="Tape. Tap or drag the cursor grip to move, drag elsewhere to select. Positions stick to bar lines. Drag with the right mouse button to scroll or zoom."></canvas>
+      <div id="lfo" hidden><div class="top"><h2 id="lname"></h2><button id="lon" aria-pressed="false">On</button><button id="lsync" aria-pressed="false">Sync</button><button id="lback">Done</button></div><canvas id="lv" aria-label="The wave of this track. Tap the circle for tempo sync, the wave for the next shape, the right side for the next destination."></canvas><div id="ld"></div></div></div>
+    <div id="tfx" hidden><div id="tfb" aria-label="Effects on the tape output"></div><div id="tfd"></div></div>
     <div id="tools">
-      <button id="loop" aria-pressed="false">Loop</button><button id="cut">Cut</button><button id="lift">Lift</button><button id="paste" disabled>Paste</button><button id="rev" aria-pressed="false">Reverse</button>
+      <button id="mfx" aria-pressed="false" aria-expanded="false">Effects</button><button id="loop" aria-pressed="false">Loop</button><button id="cut">Cut</button><button id="lift">Lift</button><button id="paste" disabled>Paste</button><button id="rev" aria-pressed="false">Reverse</button>
       <label>Speed <input id="speed" type="range" min="25" max="200" value="100"><output id="spv">×1.0</output></label>
       <button id="zoom">30 s</button>
     </div>
@@ -66,6 +68,7 @@
 <script src="backup.js"></script>
 <script src="pack.js"></script>
 <script src="scenes.js"></script>
+<script src="lfo.js"></script>
 <script src="app.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>

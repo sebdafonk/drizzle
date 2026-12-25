@@ -1,7 +1,7 @@
 // Copies the web app into app/ and adapts it for the desktop. The web app itself is never changed.
 const fs = require('fs'), path = require('path'), src = path.resolve(process.argv[2] || path.join(__dirname, '..', '..')), out = path.join(__dirname, '..', 'app'), own = path.join(__dirname, '..', 'src');
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
-for (const f of ['app.css', 'app.js', 'scenes.js', 'pack.js', 'backup.js', 'worklet.js', 'dsp.js', 'index.html', 'icon.png', 'dafonk.svg', 'source.txt', 'LICENSE.txt']) fs.copyFileSync(path.join(src, f), path.join(out, f));
+for (const f of ['app.css', 'app.js', 'scenes.js', 'lfo.js', 'pack.js', 'backup.js', 'worklet.js', 'dsp.js', 'index.html', 'icon.png', 'dafonk.svg', 'source.txt', 'LICENSE.txt']) fs.copyFileSync(path.join(src, f), path.join(out, f));
 for (const f of fs.readdirSync(own).filter((f) => f.endsWith('.woff2') || f === 'font-license.txt')) fs.copyFileSync(path.join(own, f), path.join(out, f));
 const edit = (f, L) => { const p = path.join(out, f); let s = fs.readFileSync(p, 'utf8'); for (const [a, b] of L) { if (s.split(a).length !== 2) throw Error(`${f}: expected exactly one "${a.slice(0, 60)}"`); s = s.replace(a, () => b); } fs.writeFileSync(p, s); };
 const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');

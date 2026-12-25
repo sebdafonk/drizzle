@@ -7,9 +7,11 @@ class Drizzle extends AudioWorkletProcessor {
     for (const k of ['sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'log2', 'atan', 'log10']) env[k] = Math[k];
     this.x = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports;
     this.x.init();
+    this.y = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports; this.y.init(); // a second copy, only for the effects on the tape's stereo output
+    this.TL = new Float32Array(this.y.memory.buffer, this.y.out_l(), 128); this.TR = new Float32Array(this.y.memory.buffer, this.y.out_r(), 128); this.mx = new Array(7).fill(false); this.mt = 0;
     this.L = new Float32Array(this.x.memory.buffer, this.x.out_l(), 128);
     this.R = new Float32Array(this.x.memory.buffer, this.x.out_r(), 128);
-    this.tr = Array.from({ length: NT }, () => ({ ch: new Array(SECS), g: 0.8, pan: 0, mute: false, solo: false, gl: 0.57, gr: 0.57, tl: 0.57, tR: 0.57 }));
+    this.tr = Array.from({ length: NT }, () => ({ ch: new Array(SECS), g: 0.8, pan: 0, on: 0.8, mute: false, solo: false, gl: 0.57, gr: 0.57, tl: 0.57, tR: 0.57 }));
     this.pos = 0; this.sp = 0; this.speed = 1; this.rev = false; this.play = false; this.rec = false; this.arm = 0;
     this.loop = false; this.in = 0; this.out = CH * 8; this.w = -1; this.prev = 0; this.comp = 0;
     this.undo = []; this.cur = null; this.clip = null; this.n = 0; this.pk = 0; this.click = false; this.bpm = 92; this.ck = 1e9; this.ckf = 0; this.vol = 0.8;
@@ -19,7 +21,7 @@ class Drizzle extends AudioWorkletProcessor {
   }
   mix() {
     const solo = this.tr.some((t) => t.solo);
-    for (const t of this.tr) { const on = !t.mute && (!solo || t.solo) ? t.g : 0, a = (t.pan + 1) * Math.PI / 4; t.tl = on * Math.cos(a); t.tR = on * Math.sin(a); }
+    for (const t of this.tr) { const on = t.on = !t.mute && (!solo || t.solo) ? t.g : 0, a = (t.pan + 1) * Math.PI / 4; t.tl = on * Math.cos(a); t.tR = on * Math.sin(a); }
   }
   begin(label) { this.cur = { label, map: new Map() }; }
   touch(t, c, make) {
@@ -65,6 +67,8 @@ class Drizzle extends AudioWorkletProcessor {
       case 'env': x.set_env(m.i, m.v); break;
       case 'fx': x.set_fx(m.e, ...m.v); break;
       case 'fxon': x.fx_on(m.e, m.on ? 1 : 0); break;
+      case 'mfx': this.y.set_fx(m.e, ...m.v); break;
+      case 'mfxon': this.mx[m.e] = m.on; this.y.fx_on(m.e, m.on ? 1 : 0); this.mt = 4096; break;
       case 'bend': x.set_bend(m.v); break;
       case 'smp': { const n = Math.min(m.d.length, CH * 20); x.smp_len(m.drum, 0); new Float32Array(x.memory.buffer, x.smp_ptr(m.drum), n).set(m.d.subarray(0, n)); x.smp_len(m.drum, n);
         if (m.slots) m.slots.forEach((s, i) => x.drum_slot(i, Math.max(0, Math.min(n, s[0])), Math.max(0, Math.min(n, s[1])), s[2], s[3])); break; }
@@ -161,32 +165,38 @@ class Drizzle extends AudioWorkletProcessor {
   process(_, outs) {
     const o = outs[0], A = o[0], B = o[1] || o[0], N = A.length;
     this.seq(N); this.x.render(N);
-    const { L, R, tr } = this, target = this.play ? (this.rev ? -this.speed : this.speed) : 0, beat = CH * 60 / this.bpm;
-    let pk = this.pk;
+    const { L, R, TL, TR, tr } = this, target = this.play ? (this.rev ? -this.speed : this.speed) : 0, beat = CH * 60 / this.bpm;
+    let pk = this.pk, hit = -1; TL.fill(0); TR.fill(0);
     for (let i = 0; i < N; i++) {
       this.sp += (target - this.sp) * 0.0012; if (Math.abs(target - this.sp) < 1e-4) this.sp = target;
-      let l = L[i], r = R[i]; const m = (l + r) * 0.5;
+      const m = (L[i] + R[i]) * 0.5; let l = 0, r = 0; // m: what is recorded, always without the tape and its effects
       if (this.sp !== 0) {
         const p = this.pos, k = Math.floor(p), f = p - k, c = (k / CH) | 0, j = k - c * CH;
         for (let t = 0; t < NT; t++) {
           const T = tr[t]; T.gl += (T.tl - T.gl) * 0.002; T.gr += (T.tR - T.gr) * 0.002;
+          if (T.lfo && (T.lfo.on || T.z)) { const z = T.z || (T.z = new DrizzleLFO.Voice(T.gl, T.gr)); z.tick(T, p, this.bpm); l += z.L * 1.3 / 32768; r += z.R * 1.3 / 32768; if (z.left <= 0) T.z = null; continue; }
           const d = T.ch[c]; let a = 0, b = 0;
           if (d) a = d[j];
           if (j + 1 < CH) { if (d) b = d[j + 1]; } else { const e = T.ch[c + 1]; if (e) b = e[0]; }
           if (a || b) { const s = (a + (b - a) * f) / 32768 * 1.3; l += s * T.gl; r += s * T.gr; }
         }
+        TL[i] = l; TR[i] = r;
         if (this.rec && this.sp > 0) { // write two samples behind the play head so slow tape never re-reads fresh audio
           const z = k - 2;
           if (this.w < 0 || this.w > z) this.w = z;
           else { const span = z - this.w; for (let q = 1; q <= span; q++) this.write(this.w + q, this.prev + (m - this.prev) * q / span); this.w = z; }
         }
         let n = p + this.sp;
-        if (this.click) { const b0 = Math.floor(p / beat), b1 = Math.floor(n / beat); if (b0 !== b1 || p === 0 || (this.at && p - b0 * beat < 1.5)) { this.ck = 0; this.ckf = Math.max(b0, b1) % 4 === 0 ? 1760 : 1100; } } this.at = false; // at: starting right on a beat clicks too
+        if (this.click) { const b0 = Math.floor(p / beat), b1 = Math.floor(n / beat); if (b0 !== b1 || p === 0 || (this.at && p - b0 * beat < 1.5)) { hit = i; this.ckf = Math.max(b0, b1) % 4 === 0 ? 1760 : 1100; } } this.at = false; // at: starting right on a beat clicks too
         if (this.loop) { if (this.sp > 0 && n >= this.out && p < this.out) { n = this.in; this.w = -1; } else if (this.sp < 0 && n < this.in && p >= this.in) n = this.out - 1; }
         if (n >= LEN - 1 || n < 0) { n = n < 0 ? 0 : LEN - 2; this.play = false; this.sp = 0; this.setRec(false); this.port.postMessage({ k: 'state', play: false, rec: false }); this.pos = n; break; }
         this.pos = n;
       }
       this.prev = m;
+    }
+    if (this.mx.some(Boolean) || (this.mt -= N) > 0) this.y.fx_run(N);
+    for (let i = 0; i < N; i++) {
+      let l = L[i] + TL[i], r = R[i] + TR[i]; if (i === hit) this.ck = 0;
       if (this.ck < 1500) { const s = Math.sin(this.ck * this.ckf * 2 * Math.PI / CH) * (1 - this.ck / 1500) ** 2 * 0.25; l += s; r += s; this.ck++; }
       l *= this.vol; r *= this.vol;
       l = l > 3 ? 1 : l < -3 ? -1 : l * (27 + l * l) / (27 + 9 * l * l); r = r > 3 ? 1 : r < -3 ? -1 : r * (27 + r * r) / (27 + 9 * r * r);
