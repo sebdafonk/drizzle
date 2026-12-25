@@ -196,7 +196,7 @@ function notes(n) {
   return Array.from({ length: c }, (_, i) => { const q = d + i * 2; return r + 12 * (o + Math.floor(q / M.length)) + M[q % M.length]; });
 }
 const held = new Map(), cnt = {}, base = () => 53 + S.oct * 12;
-function light() { const on = new Set(), co = new Set(sq.on ? sqn.map((n) => n - (drums() ? 48 : base())) : []); for (const h of held.values()) if (h.k != null) { on.add(h.k); h.ns.forEach((n) => co.add(n - base())); } $$('#keys [data-n]').forEach((k) => { const n = +k.dataset.n; k.classList.toggle('on', on.has(n)); k.classList.toggle('co', !on.has(n) && co.has(n)); }); }
+function light() { const on = new Set(), b0 = drums() ? 48 : base(), co = new Set(sq.on ? sqn.map((n) => n - b0) : []); for (const h of held.values()) if (h.k != null) { on.add(h.k); h.ns.forEach((n) => co.add(n - b0)); } $$('#keys [data-n]').forEach((k) => { const n = +k.dataset.n; k.classList.toggle('on', on.has(n)); k.classList.toggle('co', !on.has(n) && co.has(n)); }); }
 const stop = (h) => { if (!h.mute) h.ns.forEach((n) => { if (--cnt[n] <= 0) { cnt[n] = 0; send({ k: 'off', n }); } }); };
 function press(id, k, v) {
   const old = held.get(id); if (old && old.k === k) return;
@@ -511,7 +511,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 l
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 m
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
