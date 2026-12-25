@@ -51,6 +51,12 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 #sqm,#sqc{flex-wrap:wrap}#sqm button,#sqc button{flex:1 0 13%}[data-view=import] #v-import{flex-direction:column;overflow:auto}.card{width:100%}.list{overflow:visible}.foot{flex-wrap:wrap}.k{width:5.4%}.oct{width:50px}.mus{width:66px}.oct button,.mus button,.mus b{font-size:13px}.opt{grid-template-columns:repeat(3,1fr)}#keys{gap:3px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* neon screens: --ac and --hot come from the scene on show */
-#screen{--ac:#1FFFB0;--hot:#FF3D9A;color:#fff}.arc{stroke:var(--ac)}#sname{color:var(--ac)}#tabs [aria-pressed=true],#sqm [aria-pressed=true],#sqc [aria-pressed=true]{background:var(--ac);color:#0A0B0C}
-#mt{color:#C4FF1F}#ma{color:#1FE5FF}.card h2{color:#C4FF1F}.card button{background:#FF3D9A;color:#0A0B0C}
+#screen{--ac:#57EFA4;--hot:#FF5266;color:#fff}.arc{stroke:var(--ac)}#sname{color:var(--ac)}#tabs [aria-pressed=true],#sqm [aria-pressed=true],#sqc [aria-pressed=true]{background:var(--ac);color:#0A0B0C}
+#mt{color:#57EFA4}#ma{color:#5A84FF}.card h2{color:#57EFA4}.card button{background:#FF5266;color:#0A0B0C}
 .hd .n{border-left:6px solid var(--t)}
+#sname{font-weight:500}
+/* two rows of keys: arched naturals, sharps that hang between them like drops on a gutter */
+#keys{align-items:flex-end;gap:5px}#keys .w{height:61%;border-radius:26px 26px 9px 9px/20px 20px 9px 9px;position:relative}
+#keys .k{width:calc(100%/14 - 5px);height:36%;border:0;border-radius:9px 9px 50% 50%/9px 9px 62% 62%}
+#keys .root::after{bottom:30px;left:50%;margin-left:-4.5px}#keys .k.root::after{bottom:auto;top:12px}
+@media(max-width:900px){#keys{gap:3px}#keys .k{width:calc(100%/14 - 3px)}}
