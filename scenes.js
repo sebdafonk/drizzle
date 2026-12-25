@@ -6,7 +6,7 @@ self.Scenes = (() => {
   const set = (...c) => [...c, '#3B3468', '#5C549A'];
   const PAL = [set(AQ, OR, AZ), set(AZ, LE, OR), set(VI, LE, AQ), set(AZ, AP, VI), set(OR, LE, AQ), set(LE, OR, AZ), set(AP, AQ, OR), set(AQ, LE, AZ), set(LE, AP, AZ), set(AQ, OR, VI), set(AQ, AP, LE), set(VI, LE, AZ), set(OR, LE, AZ), set(AZ, AP, AQ), set(AP, AQ, VI)];
   const rnd = (i) => { const x = sin(i * 127.1 + 11.7) * 43758.5453; return x - floor(x); };
-  let g, W, H, t, lv, hits, v;
+  let g, W, H, t, lv, hits, v, ph = 0, pt = 0;
   const fine = (w) => w > 10 ? w : w >= 4 ? 1.5 : 1.1; // one thin pen; very wide strokes only mask what is behind
   const ink = (w = 1.2) => { const c = g.fillStyle; g.fillStyle = BG; g.fill(); g.strokeStyle = c; g.lineWidth = w; g.stroke(); g.fillStyle = c; };
   const line = (p, c, w = 2, close) => { g.strokeStyle = w > 10 ? BG : c; g.lineWidth = fine(w); g.beginPath(); p.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); if (close) g.closePath(); g.stroke(); };
@@ -33,12 +33,15 @@ self.Scenes = (() => {
       line([P([-102, -104]), P([-94, 100])], DK, 15 * u); line([P([-107, -104]), P([-99, 100])], LIL, 3.5); line([P([-97, -104]), P([-89, 100])], LIL, 3.5);
       const [tx, ty] = P([-103, -110]); dot(tx, ty, 12 * u, SAF); dot(tx, ty, 5 * u, '#0A0B0C'); area([[-116, 122], [-62, 122], [-72, 108], [-108, 108]].map(P), SAF); for (let i = 0; i < N; i += 2) { const [px, py] = P(bez(neck, .06 + .86 * i / (N - 1))); dot(px, py, 2, INK); }
     },
-    function flock() { // Cluster: a flock of swallows
-      const n = 5 + floor(v[1] * 34), cx = W / 2 + sin(t * .35) * W * .13, cy = H / 2 + sin(t * .53) * H * .08, K = kick(3);
-      for (let i = 0; i < n; i++) {
-        const a = i * 2.39996 + t * .12, r = Math.sqrt((i + .4) / n) * (.28 + .72 * v[0]) + K * .06, w = v[3] * 22, x = cx + cos(a) * r * W * .4 + sin(t * 1.1 + i) * w, y = cy + sin(a) * r * H * .4 + cos(t * 1.4 + i * 1.7) * w * .6;
-        const s = 7 + 5 * rnd(i) + v[2] * 5, f = sin(t * (7 + rnd(i) * 4) + i) * (.35 + lv * 1.3) * s; g.strokeStyle = i < K * 6 ? INK : hue(i); g.lineWidth = 1.2; g.beginPath(); g.moveTo(x - s * 1.5, y - f); g.quadraticCurveTo(x - s * .5, y - s * .5, x, y); g.quadraticCurveTo(x + s * .5, y - s * .5, x + s * 1.5, y - f); g.stroke();
-      }
+    function cluster() { // Cluster: a loose cloud of coloured dots, every note sends a ripple through it
+      ph += min(.1, max(0, t - pt)) * (.3 + 2.2 * v[3]); pt = t; // own clock, so turning Motion changes the pace without a jump
+      const N = 64, sp = .5 + .5 * v[0], rx = min(W * .46, H * 1.15) * sp, ry = H * .43 * sp, on = 14 + v[1] * (N - 14), m = v[3], C = [AZ, AP, TE, AZ, AP, AQ], r0 = H * (.017 + .011 * v[2]);
+      const at = (i) => { const q = Math.sqrt((i + .5) / N), a = i * 2.39996 + (rnd(i) - .5) * .2 + ph * .12, w = .015 + .04 * m; return [q * cos(a) + w * sin(ph * (.5 + rnd(i + 9)) + i), q * sin(a) + w * cos(ph * (.45 + rnd(i + 5)) + i * 1.7)]; };
+      const rip = hits.filter((h) => age(h) < 2.2).slice(-6).map((h) => { const [x, y] = at((((h.n * 7) % 30) + 30) % 30); return { x, y, a: max(0, age(h)) }; });
+      for (let i = 0; i < N; i++) { const s = min(1, max(0, on - (i * 37) % N)); if (!s) continue; let [x, y] = at(i), up = 0;
+        for (const h of rip) { const dx = x - h.x, dy = y - h.y, d = Math.hypot(dx, dy) + .001, z = (d - h.a * 1.5) / .2, k = exp(-z * z) * exp(-h.a * 1.7); up = max(up, k); x += dx / d * k * .16; y += dy / d * k * .16; }
+        g.globalAlpha = min(1, .5 + .4 * v[2] + .1 * rnd(i + 2) + up); g.fillStyle = C[floor(rnd(i + 3) * 6)]; g.beginPath(); g.arc(W / 2 + x * rx, H / 2 + y * ry, r0 * s * (.85 + .3 * rnd(i + 7) + lv * .25 + up * 1.1), 0, TAU); g.fill(); }
+      g.globalAlpha = 1;
     },
     function radio() { // FM: an old radio. Ratio tunes the needle, depth sends wider waves from the aerial, feedback adds static, bite makes the pulse longer
       const u = H / 262, K = kick(1.4 + 4 * (1 - v[3])), P = min(1, K + lv), shake = P * 2.2 * sin(t * 37), X = (x) => W / 2 + (x - 14) * u * 1.12, Y = (y) => (y + shake) * u, box = (x, y, w, h, r, c, lw = 1.6) => { g.fillStyle = c; g.beginPath(); g.roundRect(X(x), Y(y), w * u * 1.12, h * u, r * u); ink(lw); };
@@ -57,7 +60,6 @@ self.Scenes = (() => {
     function wave() { // Waves: one big breaker, its foam flies on each note; the ripple in front has the shape of the sound
       const u = H / 262, K = kick(2.6), A = min(1, K * .8 + lv * .6), wd = .85 + .75 * v[1], bob = sin(t * 1.1) * 4, cx = W * .46 + sin(t * .5) * 24 * v[3], P = ([x, y]) => [cx + x * u * wd, y * u], cl = v[0] * 26 + A * 12;
       const w = .5 + .42 * v[1], f = (p) => { p -= floor(p); const a = sin(p * TAU), b = 1 - 4 * abs(p - .5), c = 1 - 2 * p, d = p < w ? .8 : -.8, m = v[0] * 3; return m < 1 ? a + (b - a) * m : m < 2 ? b + (c - b) * (m - 1) : c + (d - c) * (m - 2); };
-      for (let i = 0; i < 4; i++) oval(W * .84, H * .22, (27 - i * 6) * u, (27 - i * 6) * u, i ? hue(3 - i % 2) : SAF, 2); for (let i = 0; i < 3; i++) line([[W * .84 - (44 - i * 9) * u, H * .22 + (36 + i * 9) * u], [W * .84 + (44 - i * 9) * u, H * .22 + (36 + i * 9) * u]], SAF, 3);
       const top = 40 + bob - A * 16, back = [[-330, 214], [-190, 212], [-128, top + 22], [-6, top]], lip = [[-6, top], [66, top - 12], [136 + cl, top + 22], [130 + cl * .7, top + 92 + cl]], under = [[130 + cl * .7, top + 92 + cl], [118 + cl * .3, top + 58], [74, top + 40], [40, top + 58]], face = [[40, top + 58], [-14, top + 92], [6, 204], [128, 222]];
       const L = curve(back), C = curve(lip), U = curve(under, 16), F = curve(face), all = [...L, ...C, ...U, ...F].map(P);
       area([[0, H], [0, 214 * u], ...all, [W, 218 * u], [W, H]], DK);
