@@ -498,7 +498,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 i
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 j
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
