@@ -4,7 +4,7 @@ self.Scenes = (() => {
   // Fine lines on black, few colours: blue, green, red, a lavender white, and dusky violets for the background
   const AZ = '#5A84FF', AQ = '#57EFA4', AP = '#FF5266', LE = '#CFCBFA', TE = '#35A592', DU = '#766DC2', OR = AP, VI = AZ, HUE = [AZ, TE, AQ, LE, AP, DU], hue = (i) => HUE[((floor(i) % 6) + 6) % 6], BG = '#0A0B0C', ORA = AP, YEL = LE;
   const set = (...c) => [...c, '#3B3468', '#5C549A'];
-  const PAL = [set(AQ, OR, AZ), set(AZ, LE, OR), set(VI, LE, AQ), set(AZ, AP, VI), set(OR, LE, AQ), set(LE, OR, AZ), set(AP, AQ, OR), set(LE, AP, AZ), set(AQ, OR, VI), set(AQ, AP, LE), set(VI, LE, AZ), set(OR, LE, AZ), set(AZ, AP, AQ), set(AP, AQ, VI)];
+  const PAL = [set(AQ, OR, AZ), set(AZ, LE, OR), set(VI, LE, AQ), set(AZ, AP, VI), set(OR, LE, AQ), set(LE, OR, AZ), set(AP, AQ, OR), set(AQ, LE, AZ), set(LE, AP, AZ), set(AQ, OR, VI), set(AQ, AP, LE), set(VI, LE, AZ), set(OR, LE, AZ), set(AZ, AP, AQ), set(AP, AQ, VI)];
   const rnd = (i) => { const x = sin(i * 127.1 + 11.7) * 43758.5453; return x - floor(x); };
   let g, W, H, t, lv, hits, v;
   const fine = (w) => w > 10 ? w : w >= 4 ? 1.5 : 1.1; // one thin pen; very wide strokes only mask what is behind
@@ -88,6 +88,15 @@ self.Scenes = (() => {
       const pos = h ? a + age(h) * c.rate(h.n) / c.len : -1; if (pos >= a && pos < b) { const x = pos * W, y = Y - H * .5 * sin(PI * (pos - a) / (b - a)); dot(x, y + 14, 15 + lv * 8, SAF); }
       const cutp = (lo, hi) => top.filter(([x]) => x >= lo * W - 6 && x <= hi * W + 6), hill = (q, col) => q.length > 1 && area([[q[0][0], Y], ...q, [q[q.length - 1][0], Y]], col); hill(top, DIM); const ridge = (k) => cutp(a, b).map(([x, y], i) => [x, Y - (Y - y) * (1 - k * .15) * (1 - .12 * sin(i * .33 + k * 2))]); for (let k = 0; k < 6; k++) hill(ridge(k), hue(k));
       g.save(); g.globalAlpha = .45; g.translate(0, Y * 2); g.scale(1, -1); for (let k = 0; k < 6; k += 2) hill(ridge(k), hue(k)); g.restore(); for (let i = 0; i < 9; i++) { const y = Y + 6 + i * (H - Y) / 9, s = sin(t * 1.2 + i * 2) * 14; g.strokeStyle = BG, g.lineWidth = 3 + lv * 5, g.beginPath(), g.moveTo(s, y), g.lineTo(W + s, y), g.stroke(); } line([[0, Y], [W, Y]], INK, 2);
+    },
+    function lighthouse() { // Vapor: a lighthouse in the mist. Cutoff opens the beam, resonance sharpens it, chorus thickens the fog
+      const u = H / 262, bx = W * .3, Y = H * .86, K = kick(1.6), lx = bx, ly = 62 * u, a = sin(t * .55) * .32 + .12, op = .05 + .3 * v[0] + .22 * K * v[2], N = 5 + floor(v[0] * 9), L = W * 1.05;
+      for (let i = 0; i < 40; i++) dot(rnd(i + 3) * W, rnd(i + 60) * H * .5, 1.1, i % 5 ? MID : INK);
+      for (let i = 0; i < N; i++) { const q = N > 1 ? i / (N - 1) * 2 - 1 : 0, an = a + q * op, e = abs(q) > .99; g.globalAlpha = (e ? 1 : .35 + .5 * v[1] * (1 - abs(q))) * (.55 + .45 * max(K, lv)); line([[lx, ly], [lx + cos(an) * L, ly + sin(an) * L]], e ? INK : hue(i), e ? 4 : 2); g.globalAlpha = 1; }
+      const S = [[-25, 224], [-15, 82], [15, 82], [25, 224]].map(([x, y]) => [bx + x * u, y * u]); area(S, LIL); for (let i = 0; i < 5; i++) { const y = 98 + i * 27, w = 15 + (y - 82) / 142 * 10, w2 = 15 + (y - 70) / 142 * 10; line([[bx - w * u, y * u], [bx + w2 * u, (y + 12) * u]], i % 2 ? AP : INK, 2); }
+      area([[-20, 82], [20, 82], [20, 76], [-20, 76]].map(([x, y]) => [bx + x * u, y * u]), LIL); area([[-12, 76], [-12, 50], [12, 50], [12, 76]].map(([x, y]) => [bx + x * u, y * u]), LIL); area([[-16, 50], [0, 32], [16, 50]].map(([x, y]) => [bx + x * u, y * u]), AP); dot(lx, ly, (4 + 5 * max(K, lv)) * u, INK);
+      area([[bx - 86 * u, Y + 6], [bx - 52 * u, Y - 12 * u], [bx + 38 * u, Y - 14 * u], [bx + 78 * u, Y + 6]], AZ);
+      const M = 2 + floor(v[3] * 7); for (let r = 0; r < M; r++) { const y = H * (.5 + .44 * (r + .5) / M), o = t * (9 + r * 4) * (r % 2 ? 1 : -1); g.globalAlpha = .75; line(range(61, (i) => [i / 60 * W, y + sin(i * .21 + o * .06 + r) * (5 + 7 * v[3]) + sin(i * .5 - o * .04) * 3 * (1 + lv * 2)]), hue(r + 1), 2); g.globalAlpha = 1; }
     }];
 
   const effects = [
@@ -136,5 +145,5 @@ self.Scenes = (() => {
         g.save(); g.translate(x, y); g.rotate(a); g.scale(s, s); area([[0, -48], [31, -8], [0, 0]], j ? LIL : SAF); area([[0, -48], [-31, -8], [0, 0]], j ? LIL : INK); area([[31, -8], [0, 46], [0, 0]], j ? LIL : LIL); area([[-31, -8], [0, 46], [0, 0]], j ? LIL : MDK); if (!j) { const T = range(9, (i) => [sin(t * 4 - i * .8) * (3 + i * 1.5), 46 + i * 10]); line(T, INK, 2); for (const i of [3, 5, 7]) area([[T[i][0] - 8, T[i][1] - 5], [T[i][0] + 8, T[i][1] + 5], [T[i][0] + 8, T[i][1] - 5], [T[i][0] - 8, T[i][1] + 5]], SAF); } g.restore(); } g.globalAlpha = 1;
     }];
 
-  return { pal: (eng, fx) => PAL[fx >= 0 ? 7 + fx : eng], draw(ctx, w, h, k, c) { g = ctx; W = w; H = h; t = c.t; lv = c.lv; hits = c.hits; v = c.v; [LIL, SAF, PIN, DK, MDK] = PAL[c.fx >= 0 ? 7 + c.fx : c.eng]; g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.beginPath(); g.roundRect(0, 0, W, H, 14); g.clip(); g.lineCap = g.lineJoin = 'round'; (c.fx >= 0 ? effects[c.fx] : engines[c.eng])(c); g.restore(); } };
+  return { pal: (eng, fx) => PAL[fx >= 0 ? 8 + fx : eng], draw(ctx, w, h, k, c) { g = ctx; W = w; H = h; t = c.t; lv = c.lv; hits = c.hits; v = c.v; [LIL, SAF, PIN, DK, MDK] = PAL[c.fx >= 0 ? 8 + c.fx : c.eng]; g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.beginPath(); g.roundRect(0, 0, W, H, 14); g.clip(); g.lineCap = g.lineJoin = 'round'; (c.fx >= 0 ? effects[c.fx] : engines[c.eng])(c); g.restore(); } };
 })();

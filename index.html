@@ -30,7 +30,7 @@
   <section id="v-play">
     <div id="engines" aria-label="Engine"></div>
     <div id="screen">
-      <div class="top"><h2 id="sname">String</h2><div id="tabs"><button data-p="sound">Sound</button><button data-p="env">Envelope</button><button data-p="seq">Seq</button></div><button id="presets">Presets</button></div>
+      <div class="top"><h2 id="sname">String</h2><div id="tabs"><button data-p="sound">Sound</button><button data-p="tone" id="tone" hidden>Mix</button><button data-p="env">Envelope</button><button data-p="seq">Seq</button></div><button id="presets">Presets</button></div>
       <canvas id="wave" aria-hidden="true"></canvas>
       <div id="dials"></div>
       <div id="sqp"><div id="sqm"></div><canvas id="sq" aria-label="Sequencer pattern. Tap to edit."></canvas><div id="sqc"></div></div>
@@ -52,7 +52,7 @@
     <div class="list"><div id="rows"></div><div class="foot"><p id="inote">Tape goes to tracks 1 to 4 and replaces what is there. Tracks 5 to 8 stay free unless you add the album.</p><button id="doit" disabled>Import selection</button></div></div>
   </section>
 </main>
-<footer><div class="oct"><button id="ou" aria-label="Octave up">Oct ▲</button><span id="ov">F3 – E5</span><button id="od" aria-label="Octave down">Oct ▼</button></div><div class="mus"><button id="scale" aria-haspopup="dialog"><small>Scale</small><b></b></button><button id="chord" aria-haspopup="dialog"><small>Chords</small><b></b></button></div><div id="keys"></div></footer>
+<footer><div class="oct"><button id="ou" aria-label="Octave up">Oct ▲</button><span id="ov">F2 – E4</span><button id="od" aria-label="Octave down">Oct ▼</button></div><div class="mus"><button id="scale" aria-haspopup="dialog"><small>Scale</small><b></b></button><button id="chord" aria-haspopup="dialog"><small>Chords</small><b></b></button></div><div id="keys"></div></footer>
 <dialog id="dlg"></dialog>
 <button id="wake" hidden>Sound is paused. Tap to wake it</button>
 <div id="toast" role="status"></div>

@@ -18,7 +18,8 @@ Effect cores: https://github.com/Bombest-Audio/op1-fx, Copyright (C) 2026 Bombes
 #define NV 16
 #define KS 2048
 #define SMAX (44100*20)
-enum { STRING, CLUSTER, FM, WAVES, DIGITAL, DRUMS, SAMPLER, NENG };
+enum { STRING, CLUSTER, FM, WAVES, DIGITAL, DRUMS, SAMPLER, VAPOR, NENG };
+#define SAMPLED(e) ((e) == DRUMS || (e) == SAMPLER)
 
 void *memset(void *d, int c, size_t n) { return __builtin_memset(d, c, n); }
 void *memcpy(void *d, const void *s, size_t n) { return __builtin_memcpy(d, s, n); }
@@ -26,20 +27,21 @@ void *memmove(void *d, const void *s, size_t n) { return __builtin_memmove(d, s,
 
 typedef struct {
     int on, note, eng, stage, age, w, slot;
-    float vel, env, f, ph[7], lp, lp2, ap[2], ax[2], fenv, hold, held, s1, s2, g, k;
+    float vel, env, f, ph[7], lp, lp2, ap[2], ax[2], fenv, hold, held, s1, s2, g, k, tune;
     double pos;
     float ks[KS];
 } voice;
 
 static voice V[NV];
-static float P[NENG][4], ENV[4] = { .02f, .4f, .7f, .3f };
+static float P[NENG][8], ENV[4] = { .02f, .4f, .7f, .3f };
 static int eng, clock_, fxon[7];
-static float bend = 1, lfo, OL[128], OR[128], TL[128], TR[128], fxg[7], FXP[7][4];
+static float tune = 1, bend = 1, lfo, OL[128], OR[128], TL[128], TR[128], VB[128], chb[1024], chl, chr_, chm, chp, fxg[7], FXP[7][4];
 static float smp[SMAX], drm[SMAX];
 static int smpN, drmN, dA[24], dB[24];
 static float dP[24], dV[24];
 static cwo_t cwo; static delay_t dly; static grid_t grd; static nitro_t nit; static phone_t pho; static punch_t pun; static spring_t spr;
 static float dl[500000], dr_[500000], gmem[1200000];
+static int chw, chtail;
 static unsigned rng = 22222;
 
 static inline float noise(void) { rng = rng * 1664525u + 1013904223u; return (float)(int)rng * 4.6566e-10f; }
@@ -64,11 +66,13 @@ static void cut(voice *v, float hz, float q) { if (hz > 17000) hz = 17000; if (h
 EX(out_l) float *out_l(void) { return OL; }
 EX(out_r) float *out_r(void) { return OR; }
 EX(smp_ptr) float *smp_ptr(int d) { return d ? drm : smp; }
-EX(smp_len) void smp_len(int d, int n) { if (n > SMAX) n = SMAX; for (int i = 0; i < NV; i++) if (V[i].eng >= DRUMS) V[i].on = 0; if (d) drmN = n; else smpN = n; }
+EX(smp_len) void smp_len(int d, int n) { if (n > SMAX) n = SMAX; for (int i = 0; i < NV; i++) if (SAMPLED(V[i].eng)) V[i].on = 0; if (d) drmN = n; else smpN = n; }
 EX(drum_slot) void drum_slot(int i, int a, int b, float pitch, float vol) { dA[i] = a; dB[i] = b; dP[i] = powf(2, pitch / 12); dV[i] = vol; }
 EX(set_engine) void set_engine(int e) { eng = e; }
 EX(set_param) void set_param(int e, int i, float v) { P[e][i] = v; }
 EX(set_env) void set_env(int i, float v) { ENV[i] = v; }
+/* pitch of the drums started from now on: the sequencer sets it, a drum already ringing keeps its own */
+EX(set_tune) void set_tune(float s) { tune = powf(2, s / 12); }
 EX(set_bend) void set_bend(float s) { bend = powf(2, s / 12); }
 
 EX(set_fx) void set_fx(int e, float a, float b, float c, float d) {
@@ -101,8 +105,8 @@ EX(note_on) void note_on(int note, float vel) {
         if (s < best) best = s, b = i;
     }
     voice *v = &V[b];
-    if (eng >= DRUMS && !(eng == DRUMS ? drmN : smpN)) return;
-    v->on = 1; v->note = note; v->eng = eng; v->stage = 0; v->age = clock_++; v->vel = vel; v->env = 0; v->fenv = 1; v->pos = 0;
+    if (SAMPLED(eng) && !(eng == DRUMS ? drmN : smpN)) return;
+    v->on = 1; v->tune = tune; v->note = note; v->eng = eng; v->stage = 0; v->age = clock_++; v->vel = vel; v->env = 0; v->fenv = 1; v->pos = 0;
     v->f = 440 * powf(2, (note - 69) / 12.0f); v->lp = v->lp2 = v->s1 = v->s2 = v->held = v->hold = 0; v->ap[0] = v->ap[1] = v->ax[0] = v->ax[1] = 0;
     for (int i = 0; i < 7; i++) v->ph[i] = eng == CLUSTER ? noise() * .5f + .5f : 0;
     v->g = .5f; v->k = 1; v->w = 0; v->slot = ((note % 24) + 24) % 24;
@@ -126,6 +130,7 @@ static void run(voice *v, int n) {
     float ia = 1 / (secs(ENV[0]) * SR), kd = expf(-4 / (secs(ENV[1]) * SR)), kr = expf(-5 / (secs(ENV[3]) * SR)), su = ENV[2];
     float a0 = p[0], a1 = p[1], a2 = p[2], a3 = p[3];
     float per = 0, damp = 0, fb = 0, c = 0, det[6], ratio = 0, idx = 0, fdb = 0, kf = 0, hstep = 1, q = 1;
+    float gs = 0, gp = 0, pw = .5f, kq = 0, g0 = v->g, *bus = v->eng == VAPOR ? VB : TL;
     double inc = 0, end = 0; const float *src = 0; int st = 0; float lpk = 1;
     int nosc = 1;
     switch (v->eng) {
@@ -138,7 +143,11 @@ static void run(voice *v, int n) {
     case FM: ratio = RAT[(int)(a0 * 11.99f)]; idx = a1 * a1 * 2.2f; fdb = a2 * .35f; kf = expf(-3 / (.02f * powf(200, a3) * SR)); break;
     case WAVES: d *= powf(2, a3 * .4f * sn(lfo * .43f + v->note * .31f) / 12); cut(v, 90 * powf(180, a2) + f * .5f, 1.4f); break;
     case DIGITAL: hstep = 1 + a2 * a2 * 40; q = powf(2, 14 - 11 * a2); break;
-    case DRUMS: src = drm; st = dA[v->slot]; end = st + (dB[v->slot] - st) * (.03 + .97 * a1); if (end > drmN) end = drmN; inc = dP[v->slot] * powf(2, (a0 - .5f) * 2) * bend; lpk = .02f + .98f * a2 * a2; if (a2 > .98f) lpk = 1; break;
+    case DRUMS: src = drm; st = dA[v->slot]; end = st + (dB[v->slot] - st) * (.03 + .97 * a1); if (end > drmN) end = drmN; inc = dP[v->slot] * powf(2, (a0 - .5f) * 2) * bend * v->tune; lpk = .02f + .98f * a2 * a2; if (a2 > .98f) lpk = 1; break;
+    case VAPOR: { /* classic subtractive voice: saw + pulse + sub + noise into a four-pole resonant low-pass */
+        gs = fminf(1, 2 - 2 * p[4]); gp = fminf(1, 2 * p[4]); pw = .5f - .43f * p[5] * (.55f + .45f * sn(lfo * .45f));
+        float hz = 28 * powf(2, a0 * 9.2f + (a2 - .25f) * 1.3333f * v->env * 5.5f) * powf(f / 261.6f, .45f); hz = hz < 20 ? 20 : hz > 16000 ? 16000 : hz;
+        g0 = tanf(3.14159f * hz / SR); kq = a1 * a1 * .35f * 4.05f + a1 * .65f * 4.05f; if (v->fenv > 0) { v->g = g0; v->fenv = 0; } break; }
     case SAMPLER: src = smp; st = (int)(a1 * .95f * smpN); end = st + (smpN - st) * (.01 + .99 * a2); inc = f / 261.6256f * powf(2, (a0 - .5f) * 2); lpk = .02f + .98f * a3 * a3; if (a3 > .98f) lpk = 1; break;
     }
     for (int i = 0; i < n; i++) {
@@ -164,17 +173,33 @@ static void run(voice *v, int n) {
         case DIGITAL: { float t = adv(&v->ph[0], d); float s = t * (1 + a0 * 5); s -= floorf(s);
             float win = 1 - t * a0, u = adv(&v->ph[1], d * (1.5f + a3 * 2.5f)); x = (sn(s) * .6f + (s < .5f ? .4f : -.4f) * a0) * win;
             x *= 1 - a1 + a1 * sn(u) * 1.5f; v->hold += 1; if (v->hold >= hstep) { v->hold -= hstep; v->held = floorf(x * q + .5f) / q; } x = v->held; break; }
+        case VAPOR: {
+            float t = adv(&v->ph[0], d), t2 = t + 1 - pw; t2 -= floorf(t2); float sa = 2 * t - 1 - blep(t, d), sb = 2 * t2 - 1 - blep(t2, d), h = d * .5f, u = adv(&v->ph[1], h), u2 = u + .5f; u2 -= floorf(u2);
+            x = -sa * gs + (sb - sa + 1 - 2 * pw) * -gp * .8f; x += ((2 * u2 - 1 - blep(u2, h)) - (2 * u - 1 - blep(u, h))) * p[6] * .9f + noise() * p[7] * p[7] * .9f;
+            float g = v->g + (g0 - v->g) * .03f; v->g = g; float q1 = 1 / (1 + g), G = g * q1, S = (((G * v->s1 + v->s2) * G + v->lp) * G + v->lp2) * q1;
+            float y = sat((x * (1 + kq * .45f) * .6f - kq * S) / (1 + kq * G * G * G * G)), w;
+            w = (y - v->s1) * G; y = w + v->s1; v->s1 = y + w; w = (y - v->s2) * G; y = w + v->s2; v->s2 = y + w; w = (y - v->lp) * G; y = w + v->lp; v->lp = y + w; w = (y - v->lp2) * G; y = w + v->lp2; v->lp2 = y + w;
+            x = y * 2.5f; break; }
         default: { double r = st + v->pos; if (r >= end - 1) { v->on = 0; return; }
             int k = (int)r; float fr = (float)(r - k), e = (float)(end - r); x = src[k] * (1 - fr) + src[k + 1] * fr; if (e < 200) x *= e / 200; v->pos += inc;
             v->lp += lpk * (x - v->lp); x = v->lp; if (v->eng == DRUMS) { x *= dV[v->slot]; if (a3 > .01f) x = sat(x * (1 + a3 * 7)) * (1 - a3 * .4f); } } }
         x *= v->vel * (v->eng == DRUMS ? .9f : v->env * .38f);
-        TL[i] += x;
+        bus[i] += x;
     }
 }
 EX(render) void render(int n) {
-    memset(TL, 0, sizeof TL); lfo += n / SR * 1.5f;
+    memset(TL, 0, sizeof TL); memset(VB, 0, sizeof VB); lfo += n / SR * 1.5f;
     for (int i = 0; i < NV; i++) if (V[i].on) run(&V[i], n);
-    for (int i = 0; i < n; i++) OL[i] = OR[i] = TL[i];
+    int vap = 0; for (int i = 0; i < NV; i++) vap |= V[i].on && V[i].eng == VAPOR; if (vap) chtail = 1024; else if (chtail > 0) chtail -= n;
+    for (int i = 0; i < n; i++) OL[i] = OR[i] = TL[i] + VB[i];
+    if (chtail > 0) { /* stereo chorus: one short delay, swept in opposite directions left and right */
+        float c = P[VAPOR][3], rate = .35f + .65f * c, dep = (.0006f + .0013f * c) * SR;
+        for (int i = 0; i < n; i++) {
+            chm += .001f * (fminf(1, c * 1.6f) * .75f - chm); chw = (chw + 1) & 1023; chb[chw] = VB[i]; chp += rate / SR; if (chp >= 1) chp -= 1;
+            float tr = 1 - 4 * fabsf(chp - .5f), o[2]; for (int j = 0; j < 2; j++) { float dl_ = .0036f * SR + (j ? -tr : tr) * dep; int q = (int)dl_; float fr = dl_ - q; o[j] = chb[(chw - q) & 1023] * (1 - fr) + chb[(chw - q - 1) & 1023] * fr; }
+            chl += .6f * (o[0] - chl); chr_ += .6f * (o[1] - chr_); float dry = 1 - chm * .25f; OL[i] = TL[i] + VB[i] * dry + chl * chm; OR[i] = TL[i] + VB[i] * dry + chr_ * chm;
+        }
+    }
     static const int ORD[7] = { 3, 5, 4, 6, 2, 0, 1 };
     for (int o = 0; o < 7; o++) {
         int e = ORD[o]; if (!fxon[e] && fxg[e] <= 0) continue;

@@ -9,7 +9,8 @@ const ENG = [
   { n: 'Waves', d: ['Shape', 'Width', 'Filter', 'Drift'], v: [.6, .35, .7, .3] },
   { n: 'Digital', d: ['Sync', 'Ring', 'Crush', 'Detune'], v: [.3, .1, .2, .2] },
   { n: 'Drums', d: ['Pitch', 'Length', 'Tone', 'Drive'], v: [.5, 1, 1, .1] },
-  { n: 'Sampler', d: ['Pitch', 'Start', 'Length', 'Tone'], v: [.5, 0, 1, 1] }];
+  { n: 'Sampler', d: ['Pitch', 'Start', 'Length', 'Tone'], v: [.5, 0, 1, 1] },
+  { n: 'Vapor', d: ['Cutoff', 'Resonance', 'Filter envelope', 'Chorus', 'Saw to pulse', 'Pulse width', 'Sub', 'Noise'], v: [.5, .25, .5, .6, .35, .5, .4, 0] }];
 const FX = [
   { n: 'Echo', d: ['Time', 'Speed', 'Feedback', 'Send'], v: [.6, .3, .4, .4] },
   { n: 'Spring', d: ['Tone', 'Turns', 'Damp', 'Level'], v: [.35, .46, .2, .55] },
@@ -21,6 +22,8 @@ const FX = [
 const EN = ['Attack', 'Decay', 'Sustain', 'Release'];
 const FACT = [
   ['Nylon rain', 0, [.05, .4, 0, .6], [0, .6, .8, .5]], ['Wire', 0, [.8, .9, 0, .8], [0, .7, .9, .6]], ['Bowed glass', 0, [.3, .5, .7, .9], [.45, .6, .9, .7]],
+  ['Warm fog', 7, [.42, .2, .42, .7, .3, .6, .35, .02], [.62, .7, .85, .72]], ['Harbour brass', 7, [.36, .15, .68, .45, .1, .3, .3, 0], [.3, .55, .65, .45]], ['Rubber bass', 7, [.24, .45, .72, .1, .4, .2, .8, 0], [0, .5, .15, .25]],
+  ['Glass strings', 7, [.66, .1, .3, 1, .15, .4, 0, .03], [.55, .7, .9, .68]], ['Soft organ', 7, [.55, .05, .25, .8, 1, .1, .7, 0], [.08, .5, 1, .3]], ['Night sweep', 7, [.25, .75, .85, .8, .6, .8, .5, .1], [.8, .8, .4, .8]],
   ['Slow swarm', 1, [.5, 1, .45, .5], [.6, .7, .8, .75]], ['Fat bass', 1, [.25, .4, .3, 0], [.05, .5, .6, .3]], ['Brass-ish', 1, [.3, .6, .65, .1], [.3, .5, .8, .35]],
   ['Electric keys', 2, [.09, .35, .05, .6], [.02, .75, .2, .45]], ['Small bell', 2, [.45, .5, 0, .8], [0, .8, 0, .75]], ['Growl', 2, [.02, .7, .7, .5], [.05, .6, .7, .3]],
   ['Soft lead', 3, [.35, .3, .6, .4], [.15, .5, .8, .4]], ['Hollow', 3, [1, .1, .5, .3], [.1, .6, .6, .5]], ['Pulse pad', 3, [.9, .8, .4, .8], [.65, .7, .8, .8]],
@@ -110,31 +113,32 @@ function hear(m) {
 }
 
 /* ---- play screen ---- */
-const cur = () => fxed >= 0 ? { d: FX[fxed].d, v: S.FX[fxed], t: FX[fxed].n } : page === 'env' && fxed < 0 ? { d: EN, v: S.env, t: ENG[S.eng].n } : { d: ENG[S.eng].d, v: S.P[S.eng], t: ENG[S.eng].n };
+const cur = () => fxed >= 0 ? { d: FX[fxed].d, v: S.FX[fxed], t: FX[fxed].n } : page === 'env' && fxed < 0 ? { d: EN, v: S.env, t: ENG[S.eng].n, o: 0 } : { d: ENG[S.eng].d, v: S.P[S.eng], t: ENG[S.eng].n, o: page === 'tone' ? 4 : 0 };
+const now = (i) => { const c = cur(); return c.v[i + (c.o || 0)]; };
 function setVal(i, v) {
-  const c = cur(); c.v[i] = Math.max(0, Math.min(1, v));
+  const c = cur(), k = i; i += c.o || 0; c.v[i] = Math.max(0, Math.min(1, v));
   if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
-  paint(i); save();
+  paint(k); save();
 }
 // four toy-like knobs, one colour each: an eight-lobed cap whose raindrop points at the value on the ring
 const C = 2 * Math.PI * 35, KNOB = ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'];
 const CAP = Array.from({ length: 97 }, (_, i) => { const a = i / 96 * 2 * Math.PI, r = 25.5 + 2.6 * Math.cos(a * 8); return (i ? 'L' : 'M') + (38 + r * Math.sin(a)).toFixed(2) + ' ' + (38 - r * Math.cos(a)).toFixed(2); }).join('') + 'Z';
 $('#dials').innerHTML = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="35" fill="none" stroke="#352F5C" stroke-width="2"/><circle class="arc" cx="38" cy="38" r="35" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(90 38 38)"/><g class="cap"><path d="${CAP}" fill="var(--c)"/><circle cx="38" cy="38" r="19" fill="none" stroke="#0A0B0C" stroke-opacity=".28" stroke-width="1.5"/><path d="M38 14.5C42 21 45 25 45 29a7 7 0 0 1-14 0C31 25 34 21 38 14.5Z" fill="#0A0B0C"/></g></svg><div><b></b><span></span></div></div>`).join('');
 const dials = $$('.dial');
-function paint(i) { const c = cur(), d = dials[i], n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.cap').setAttribute('transform', `rotate(${180 + 360 * c.v[i]} 38 38)`); d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
+function paint(i) { const c = cur(), d = dials[i]; i += c.o || 0; const n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.cap').setAttribute('transform', `rotate(${180 + 360 * c.v[i]} 38 38)`); d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
 dials.forEach((d, i) => {
   let y = 0, x = 0, v = 0;
-  d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y = e.clientY; x = e.clientX; v = cur().v[i]; };
+  d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y = e.clientY; x = e.clientX; v = now(i); };
   d.onpointermove = (e) => { if (d.hasPointerCapture(e.pointerId)) setVal(i, v + (y - e.clientY + e.clientX - x) / 220); };
-  d.ondblclick = () => setVal(i, fxed >= 0 ? FX[fxed].v[i] : page === 'env' ? [.02, .6, .7, .4][i] : ENG[S.eng].v[i]);
-  d.onkeydown = (e) => { const k = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02 }[e.key]; if (k) { e.preventDefault(); setVal(i, cur().v[i] + k); } };
+  d.ondblclick = () => setVal(i, fxed >= 0 ? FX[fxed].v[i] : page === 'env' ? [.02, .6, .7, .4][i] : ENG[S.eng].v[i + (cur().o || 0)]);
+  d.onkeydown = (e) => { const k = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02 }[e.key]; if (k) { e.preventDefault(); setVal(i, now(i) + k); } };
 });
-ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, onclick: () => { [...held.keys()].forEach(release); S.eng = i; fxed = -1; send({ k: 'eng', e: i }); seqSend(); ui(); } })));
+ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, style: 'order:' + [1, 2, 3, 4, 6, 7, 8, 5][i], onclick: () => { [...held.keys()].forEach(release); S.eng = i; fxed = -1; send({ k: 'eng', e: i }); seqSend(); ui(); } })));
 FX.forEach((f, i) => $('#fx').append(el('button', { textContent: f.n, onclick: () => { if (!S.fxon[i]) { S.fxon[i] = true; fxed = i; } else if (fxed !== i) fxed = i; else { S.fxon[i] = false; fxed = -1; } send({ k: 'fxon', e: i, on: S.fxon[i] }); ui(); } })));
 $$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; if (page === 'seq' && !sq.on) run(true); ui(); size(); });
 function ui() {
   $$('#engines button').forEach((b, i) => b.setAttribute('aria-pressed', i === S.eng)); $$('#fx button').forEach((b, i) => { b.setAttribute('aria-pressed', S.fxon[i]); b.classList.toggle('ed', i === fxed); });
-  $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); $('#sname').textContent = cur().t; { const p = Scenes.pal(S.eng, fxed); $('#screen').style.setProperty('--ac', p[0]); $('#screen').style.setProperty('--hot', p[1]); } [0, 1, 2, 3].forEach(paint);
+  $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); if (page === 'tone' && S.eng !== 7) page = 'sound'; $('#tone').hidden = S.eng !== 7; $('#sname').textContent = cur().t; { const p = Scenes.pal(S.eng, fxed); $('#screen').style.setProperty('--ac', p[0]); $('#screen').style.setProperty('--hot', p[1]); } [0, 1, 2, 3].forEach(paint);
   $('#ma').textContent = `Track ${S.arm + 1} armed`; $('#bpm').textContent = S.bpm + ' bpm'; $('#click').setAttribute('aria-pressed', S.click); $('#loop').setAttribute('aria-pressed', S.loop.on); keysUi(); sqUi();
   $('#speed').value = S.speed * 100; $('#spv').textContent = '×' + S.speed.toFixed(2).replace(/0$/, ''); $('#zoom').textContent = view.n >= SR * SECS ? '6 min' : view.n >= SR * 120 ? '2 min' : '30 s';
   $$('.hd').forEach((h, t) => { const k = S.trk[t]; h.children[0].setAttribute('aria-pressed', t === S.arm); h.children[1].setAttribute('aria-pressed', k.mute); h.children[2].setAttribute('aria-pressed', k.solo); h.children[3].style.setProperty('--p', k.g * 100 + '%'); h.children[3].textContent = k.g < .01 ? 'Off' : Math.round(20 * Math.log10(k.g)) + ' dB'; });
@@ -189,7 +193,7 @@ function press(id, k, v) {
   light();
 }
 function release(id) { const h = held.get(id); held.delete(id); if (h && h.k != null) stop(h); if (h?.mute && LIST(S.sq.m) && !S.sq.hold) { const o = [...held.values()].filter((x) => x.k != null && x.mute).pop(); if (o) tune(base() + o.k); } feed(); light(); }
-const tune = (n) => { if (!drums()) { sq.tr = n - (S.sq.m ? rowNote(0) : S.sq.steps.flat().find((x) => x >= 0) ?? 60); seqSend(); } }; // the key sets the pitch of the pattern
+const tune = (n) => { sq.tr = n - 60; seqSend(); }; // C3 plays the pattern as written, any other key moves all of it by the same interval; drums change pitch
 /* ---- sequencers: settings live here, timing lives in worklet.js ---- */
 const MODES = ['Steps', 'Grid', 'Arp', 'Rain', 'Draw', 'Duo'], ORDER = [0, 1, 4, 5, 2, 3], LIST = (m) => m < 2 || m === 4;
 const TRIGS = [['All', []], ['1 of 2', [1, 0]], ['3 of 4', [1, 1, 0, 1]], ['3 in 8', [1, 0, 0, 1, 0, 0, 1, 0]], ['5 in 8', [1, 0, 1, 1, 0, 1, 1, 0]], ['Bursts', [1, 1, 1, 0, 0, 0, 1, 0]]], WAYS = ['Forward', 'Reverse', 'Both', 'Random'], ADDS = [['None', 0], ['Octave', 12], ['Fifth', 7], ['Ninth', 14]];
@@ -198,11 +202,11 @@ const DROW = [0, 2, 3, 4, 6, 8, 11, 14], DNAME = ['Kick', 'Snare', 'Rim', 'Clap'
 const sq = { on: false, write: false, at: 0, tr: 0, keep: [], duo: [], sel: 0, last: null }; let sqi = -1, sqn = [], rip = [];
 const steps0 = () => S.sq.m === 0 ? S.sq.steps.slice(0, S.sq.len).some((x) => x.length) : S.sq.m === 1 ? bits().some(Boolean) : S.sq.line.some((y) => y >= 0);
 const snap = (n) => { if (!drums()) while (!inScale(n)) n--; return n; };
-const rowNote = (r) => { if (drums()) return 48 + DROW[r]; const sc = scaleOf(), M = sc || SCALES[8][1], b = 48 + S.oct * 12 + (sc ? S.scale.r : 0); return b + 12 * Math.floor(r / M.length) + M[r % M.length]; };
+const rowNote = (r) => { if (drums()) return base() + DROW[r]; const sc = scaleOf(), M = sc || SCALES[8][1], b = 60 + (sc ? S.scale.r : 0); return b + 12 * Math.floor(r / M.length) + M[r % M.length]; };
 const bits = () => drums() ? S.sq.drum : S.sq.tune;
 function seqSend() {
-  const q = S.sq, m = q.m, steps = m === 0 ? q.steps.map((x) => x.map((n) => n < 0 ? -1 : snap(n + sq.tr))) : m === 1 ? Array.from({ length: 16 }, (_, i) => bits().flatMap((b, r) => b >> i & 1 ? notes(rowNote(r) + (drums() ? 0 : sq.tr)) : [])) : m === 4 ? q.line.slice(0, q.pts ? 16 : 32).map((y) => y < 0 ? [] : notes(rowNote(drums() ? y % 8 : y) + (drums() ? 0 : sq.tr))) : [];
-  send({ k: 'seq', v: { on: sq.on, kind: LIST(m) ? 'list' : m === 2 ? 'arp' : m === 5 ? 'duo' : 'rain', steps, len: m === 4 ? steps.length : q.len, mode: q.mode, trig: m === 0 || m === 2 ? TRIGS[q.trig][1] : [], add: ADDS[q.add][1], rate: SR * 60 / S.bpm * RATES[q.rate][1], swing: [0, .16, .33][q.swing], gate: [.25, .55, .95][q.gate], dir: q.dir, oct: q.oct + 1, lens: FALLS[q.fall][1], chance: [1, .75, .5][q.chance], bounce: q.bounce } });
+  const q = S.sq, m = q.m, steps = m === 0 ? q.steps.map((x) => x.map((n) => n < 0 ? -1 : drums() ? n : snap(n + sq.tr))) : m === 1 ? Array.from({ length: 16 }, (_, i) => bits().flatMap((b, r) => b >> i & 1 ? notes(rowNote(r) + (drums() ? 0 : sq.tr)) : [])) : m === 4 ? q.line.slice(0, q.pts ? 16 : 32).map((y) => y < 0 ? [] : notes(rowNote(drums() ? y % 8 : y) + (drums() ? 0 : sq.tr))) : [];
+  send({ k: 'seq', v: { on: sq.on, tune: drums() && LIST(m) ? sq.tr : 0, kind: LIST(m) ? 'list' : m === 2 ? 'arp' : m === 5 ? 'duo' : 'rain', steps, len: m === 4 ? steps.length : q.len, mode: q.mode, trig: m === 0 || m === 2 ? TRIGS[q.trig][1] : [], add: ADDS[q.add][1], rate: SR * 60 / S.bpm * RATES[q.rate][1], swing: [0, .16, .33][q.swing], gate: [.25, .55, .95][q.gate], dir: q.dir, oct: q.oct + 1, lens: FALLS[q.fall][1], chance: [1, .75, .5][q.chance], bounce: q.bounce } });
   if (m === 5) duoSend(false);
 }
 // Duo: a level per step. 0 rest, 1 the key itself, 2 an octave up, 3 a fifth up
@@ -267,7 +271,7 @@ function drawSeq() {
 }
 function keysUi() {
   const s = scaleOf(); $$('#keys [data-n]').forEach((k) => { const n = base() + +k.dataset.n; k.classList.toggle('out', !inScale(n)); k.classList.toggle('root', !!s && n % 12 === S.scale.r); });
-  const lo = 3 + S.oct; $('#ov').textContent = `F${lo} – E${lo + 2}`; $('#ou').disabled = S.oct >= 3; $('#od').disabled = S.oct <= -2;
+  const lo = 2 + S.oct; $('#ov').textContent = `F${lo} – E${lo + 2}`; $('#ou').disabled = S.oct >= 3; $('#od').disabled = S.oct <= -2;
   const t = S.scale.t; $('#scale b').textContent = t ? ROOTS[S.scale.r] + ' ' + SCALES[t][0] : 'Off'; $('#chord b').textContent = CHORDS[S.chord][0];
   $('#scale').classList.toggle('set', t > 0 && !drums()); $('#chord').classList.toggle('set', S.chord > 0 && !drums()); $('#scale').disabled = $('#chord').disabled = drums();
 }
@@ -393,7 +397,7 @@ $('#doit').onclick = async () => {
 };
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 b
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 d
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
@@ -404,7 +408,7 @@ Saving: ${db ? 'yes' : 'no'}` }), el('div', { className: 'act' }, el('button', {
 const ready = (async () => {
   db = await open(); if (!db) toast('This browser will not save your work between visits'); try { navigator.storage?.persist?.(); } catch (e) {}
   const kv = Object.fromEntries(await all('kv')); if (kv.state) for (const k in S) if (kv.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...kv.state.sq } : kv.state[k];
-  delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
+  ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
   for (const [key, d] of await all('chunks')) { const t = Math.floor(key / 1000), c = key % 1000; if (t < NT && c < SECS) { store[t][c] = d; peak(t, c, d); } }
   rows(); ui(); size(); frame();
 })();

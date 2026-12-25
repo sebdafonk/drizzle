@@ -104,9 +104,9 @@ class Drizzle extends AudioWorkletProcessor {
   /* ---- sequencers: every step is worked out here so timing never depends on the screen ---- */
   hush() { for (const o of this.offs) this.x.note_off(o.n); this.offs = []; }
   hit(ns, v, i) {
-    const q = this.q, len = Math.max(300, q.rate * q.gate);
+    const q = this.q, len = Math.max(300, q.rate * q.gate); this.x.set_tune(q.tune || 0);
     for (const n of ns) { const o = this.offs.find((o) => o.n === n); if (o) { this.x.note_off(n); o.t = len; } else this.offs.push({ n, t: len }); this.x.note_on(n, ns.length > 1 ? v * 0.75 : v); }
-    this.port.postMessage({ k: 'sq', i, ns });
+    this.x.set_tune(0); this.port.postMessage({ k: 'sq', i, ns });
   }
   step(i) {
     const q = this.q, H = this.held;
