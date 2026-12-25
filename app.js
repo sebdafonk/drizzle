@@ -44,6 +44,13 @@ let tt; const toast = (s) => { $('#toast').textContent = s; $('#toast').classLis
 const open = () => new Promise((ok) => { try { const r = indexedDB.open('drizzle', 1); r.onupgradeneeded = () => { r.result.createObjectStore('chunks'); r.result.createObjectStore('kv'); }; r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
 const put = (s, k, v) => { if (!db) return; try { const t = db.transaction(s, 'readwrite'), o = t.objectStore(s); v == null ? o.delete(k) : o.put(v, k); t.onabort = () => toast('This device is out of space: the last change is not saved'); } catch (e) { db = null; } };
 const all = (s) => new Promise((ok) => { if (!db) return ok([]); try { const out = [], r = db.transaction(s).objectStore(s).openCursor(); r.onsuccess = () => { const c = r.result; if (c) { out.push([c.key, c.value]); c.continue(); } else ok(out); }; r.onerror = () => ok(out); } catch (e) { ok([]); } });
+const shelf = new Promise((ok) => { try { const r = indexedDB.open('drizzle-sounds', 1); r.onupgradeneeded = () => r.result.createObjectStore('audio'); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null); } catch (e) { ok(null); } });
+const loose = new Map(); // used only when the browser refuses to store
+async function putSound(id, f) { const d = new Int16Array(f.length); for (let i = 0; i < d.length; i++) d[i] = Math.max(-1, Math.min(1, f[i])) * 32767; const b = await shelf; if (!b) { loose.set(id, d); return; }
+  await new Promise((ok, no) => { const t = b.transaction('audio', 'readwrite'); t.objectStore('audio').put(d, id); t.oncomplete = ok; t.onabort = t.onerror = () => no(Error('this device is out of space')); }); }
+async function getSound(id) { let d = loose.get(id); const b = await shelf; if (!d && b) d = await new Promise((ok) => { const q = b.transaction('audio').objectStore('audio').get(id); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }); return d ? Float32Array.from(d, (v) => v / 32768) : null; }
+async function dropSounds(ids) { ids.forEach((i) => loose.delete(i)); const b = await shelf; if (b) { const o = b.transaction('audio', 'readwrite').objectStore('audio'); ids.forEach((i) => o.delete(i)); } }
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 let st; const keep = () => put('kv', 'state', JSON.parse(JSON.stringify(S))), save = () => { clearTimeout(st); st = setTimeout(keep, 250); }; addEventListener('pagehide', () => node && keep());
 
 /* ---- audio ---- */
@@ -147,18 +154,26 @@ function ui() {
 /* presets */
 const sheet = (h, ...k) => { const d = $('#dlg'); d.replaceChildren(el('h2', { textContent: h }), ...k); d.showModal(); };
 $('#dlg').onclick = (e) => { if (e.target === $('#dlg')) $('#dlg').close(); };
-function usePreset(p) {
+async function usePreset(p) {
   [...held.keys()].forEach(release);
-  S.eng = p.eng; S.P[p.eng] = [...p.p]; if (p.env) S.env = [...p.env]; if (p.fx) { S.fxon = FX.map((_, i) => i === p.fx[0] && p.fx[2]); S.FX[p.fx[0]] = [...p.fx[1]]; }
-  if (p.audio) { if (p.eng === 5) S.kit = { d: p.audio, slots: p.slots }; else S.smp = { d: p.audio }; put('kv', p.eng === 5 ? 'kit' : 'smp', p.eng === 5 ? S.kit : S.smp); loadAudio(p.eng === 5, p.audio, p.slots); }
-  fxed = -1; page = 'sound'; sync(); ui(); $('#dlg').close();
+  if (p.sid) { const d = await getSound(p.sid); if (!d) { toast('The sound of this preset is missing. Import it again'); return; } if (p.eng === 5) S.kit = { d, slots: p.slots }; else S.smp = { d }; put('kv', p.eng === 5 ? 'kit' : 'smp', p.eng === 5 ? S.kit : S.smp); loadAudio(p.eng === 5, d, p.slots); }
+  S.eng = p.eng; S.P[p.eng] = ENG[p.eng].v.map((v, i) => p.p[i] ?? v); if (p.env) S.env = [...p.env]; if (p.fx) { S.fxon = FX.map((_, i) => i === p.fx[0] && p.fx[2]); S.FX[p.fx[0]] = [...p.fx[1]]; }
+  fxed = -1; page = 'sound'; sync(); seqSend(); ui(); $('#dlg').close();
 }
-$('#presets').onclick = () => {
-  const l = el('div', { className: 'pl' }), mine = lib.map((p, i) => ({ ...p, i }));
-  for (const p of [...mine, ...FACT]) l.append(el('button', { onclick: () => usePreset(p) }, p.name, el('small', { textContent: ENG[p.eng].n + (p.i != null ? ', yours' : '') })));
-  const saveB = el('button', { className: 'go', textContent: 'Save current sound', onclick: () => { const n = lib.filter((p) => p.own).length + 1; const p = { own: true, name: ENG[S.eng].n + ' ' + n, eng: S.eng, p: [...S.P[S.eng]], env: [...S.env] }; if (S.eng === 5 && S.kit) { p.audio = S.kit.d; p.slots = S.kit.slots; } if (S.eng === 6 && S.smp) p.audio = S.smp.d; lib.unshift(p); put('kv', 'lib', lib); toast('Saved as ' + p.name); $('#dlg').close(); } });
-  sheet('Presets', l, el('div', { className: 'act' }, saveB, el('button', { textContent: 'Close', onclick: () => $('#dlg').close() })));
-};
+let shelfTab = 0;
+function openPresets() {
+  const l = el('div', { className: 'pl' }), find = el('input', { type: 'search', placeholder: 'Search', id: 'pfind', autocomplete: 'off' }), tabs = el('div', { className: 'opt four' }), count = el('p', {});
+  const TABS = [['All', () => true], ['Synths', (p) => p.eng !== 5 && p.eng !== 6], ['Drum kits', (p) => p.eng === 5], ['Samples', (p) => p.eng === 6]];
+  const draw = () => { const w = find.value.trim().toLowerCase(), a = [...lib, ...FACT].filter((p) => TABS[shelfTab][1](p) && (!w || (p.name + ' ' + (p.dir || '')).toLowerCase().includes(w)));
+    [...tabs.children].forEach((b, i) => b.setAttribute('aria-pressed', i === shelfTab)); count.textContent = a.length ? a.length + (a.length > 300 ? ' sounds, the first 300 are shown: search to narrow down' : a.length > 1 ? ' sounds' : ' sound') : 'Nothing here yet. Import an OP-1 backup to fill it.';
+    l.replaceChildren(...a.slice(0, 300).map((p) => el('button', { onclick: () => usePreset(p) }, p.name, el('small', { textContent: ENG[p.eng].n + (p.op1 ? ', OP-1' + (p.dir ? ', ' + p.dir : '') : p.own ? ', yours' : '') })))); };
+  TABS.forEach(([n], i) => tabs.append(el('button', { textContent: n, onclick: () => { shelfTab = i; draw(); } }))); find.oninput = draw; draw();
+  const saveB = el('button', { className: 'go', textContent: 'Save current sound', onclick: async () => { const n = lib.filter((p) => p.own).length + 1, p = { own: true, name: ENG[S.eng].n + ' ' + n, eng: S.eng, p: [...S.P[S.eng]], env: [...S.env] }, d = S.eng === 5 ? S.kit?.d : S.eng === 6 ? S.smp?.d : null;
+    try { if (d) { p.sid = newId(); await putSound(p.sid, d); if (S.eng === 5) p.slots = S.kit.slots; } lib.unshift(p); put('kv', 'lib', lib); toast('Saved as ' + p.name); } catch (e) { toast('Not saved: ' + e.message); } $('#dlg').close(); } });
+  const acts = [saveB]; if (lib.some((p) => p.op1)) { let sure = false; const rm = el('button', { textContent: 'Remove OP-1 sounds', onclick: () => { if (!sure) { sure = true; rm.textContent = 'Tap again to remove'; return; } dropSounds(lib.filter((p) => p.op1 && p.sid).map((p) => p.sid)); lib = lib.filter((p) => !p.op1); put('kv', 'lib', lib); $('#dlg').close(); toast('OP-1 sounds removed'); } }); acts.push(rm); }
+  sheet('Presets', tabs, find, count, l, el('div', { className: 'act' }, ...acts, el('button', { textContent: 'Close', onclick: () => $('#dlg').close() })));
+}
+$('#presets').onclick = openPresets;
 
 /* ---- keyboard ---- */
 // 24 keys from F to E: naturals below, sharps on a row of their own above
@@ -363,16 +378,39 @@ function frame() {
 
 /* ---- import ---- */
 let found = null; const ROWS = [
-  { k: 'tape', n: 'Tape', s: (f) => f.tape.length + ' tracks, to tracks 1 to 4', e: 'Same audio', on: true }, { k: 'album', n: 'Album', s: (f) => f.album.map((a) => 'side ' + 'AB'[a.s]).join(' and ') + ', to tracks 5 to 8 in stereo', e: 'Same audio', on: false },
+  { k: 'tape', tape: true, n: 'Tape', s: (f) => f.tape.length + ' tracks, to tracks 1 to 4', e: 'Same audio', on: true }, { k: 'album', tape: true, n: 'Album', s: (f) => f.album.map((a) => 'side ' + 'AB'[a.s]).join(' and ') + ', to tracks 5 to 8 in stereo', e: 'Same audio', on: false },
   { k: 'drum', n: 'Drum kits', s: (f) => f.drum.length + ' found, sounds and slice points', e: 'Same audio', on: true }, { k: 'sample', n: 'Samples', s: (f) => f.sample.length + ' found, playable on the keyboard', e: 'Same audio', on: true },
   { k: 'synth', n: 'Synth presets', s: (f) => f.synth.length + ' found, engine, envelope and settings', e: 'Similar sound', on: true }];
 const HINT = ['The 4 tape tracks', 'Sides A and B', 'Sounds and slice points', 'Playable on the keyboard', 'Engine, envelope and settings'];
-function rows() { $('#rows').replaceChildren(...ROWS.map((r, i) => { const has = found && found[r.k].length, b = el('input', { type: 'checkbox', checked: !!(has && r.on), disabled: !has, id: 'r' + r.k }); return el('label', { className: 'row' + (has ? '' : ' off') }, b, el('div', {}, el('b', { textContent: r.n }), el('small', { textContent: has ? r.s(found) : found ? 'None in this backup' : HINT[i] })), el('em', { textContent: r.e, className: r.k === 'synth' ? 'ap' : '' })); })); $('#doit').disabled = !found || !ROWS.some((r) => found[r.k].length); }
+function rows() {
+  $('#rows').replaceChildren(...ROWS.map((r, i) => { const has = found && found[r.k].length, text = el('div', {}, el('b', { textContent: r.n }), el('small', { textContent: has ? r.s(found) : found ? 'None in this backup' : HINT[i] })), tag = el('em', { textContent: r.e, className: r.k === 'synth' ? 'ap' : '' });
+    if (r.tape) return el('label', { className: 'row' + (has ? '' : ' off') }, el('input', { type: 'checkbox', checked: false, disabled: !has, id: 'r' + r.k, onchange: ready2 }), text, tag);
+    return el('div', { className: 'row' + (has ? '' : ' off') }, text, tag, ...(has ? [el('button', { textContent: 'Open', onclick: () => { shelfTab = { synth: 1, drum: 2, sample: 3 }[r.k]; openPresets(); } })] : [])); })); ready2();
+}
+const ready2 = () => { $('#doit').disabled = !found || !['tape', 'album'].some((k) => $('#r' + k)?.checked); };
+const u15 = (v, d) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / 32767)) : d;
+async function addSounds(list) {
+  const have = new Set(lib.filter((p) => p.op1).map((p) => p.eng + '|' + (p.dir || '') + '|' + p.file)), nw = []; let failed = 0, again = 0;
+  for (const [n, p] of list.entries()) {
+    const j = p.json, k = j.knobs || [], a = j.adsr || [], e = p.kind === 'drum' ? 5 : p.kind === 'sample' ? 6 : TYPE[j.type] ?? (/dr/.test(j.type) ? 4 : 3), q = { op1: true, file: p.name, name: p.name.replace(/[_-]+/g, ' '), dir: p.dir, eng: e };
+    if (have.has(e + '|' + p.dir + '|' + p.name)) { again++; continue; }
+    if (n % 5 === 0) { $('#inote').textContent = `Adding sounds, ${n + 1} of ${list.length}…`; await new Promise((r) => setTimeout(r)); }
+    try {
+      if (p.sound) { const d = await p.sound(); q.sid = newId(); await putSound(q.sid, d); if (e === 5) q.slots = Backup.slots(j, d.length); }
+      q.p = e === 5 ? [.5, 1, 1, 0] : e === 6 ? [.5, 0, 1, 1] : [0, 1, 2, 3].map((i) => u15(k[i], .5)); q.env = e === 5 ? null : [u15(a[0], .02), u15(a[1], .6), u15(a[2], .7), u15(a[3], .4)];
+      const fx = FT[j.fx_type]; if (fx != null) q.fx = [fx, [0, 1, 2, 3].map((i) => u15(j.fx_params?.[i], .4)), !!j.fx_active]; nw.push(q);
+    } catch (x) { failed++; if (/space/.test(x.message)) { $('#inote').textContent = 'This device is out of space.'; break; } }
+  }
+  if (nw.length) { lib = [...nw, ...lib]; put('kv', 'lib', lib); } return { n: nw.length, failed, again };
+}
 async function take(files) {
-  if (!files.length) return; $('#fname').textContent = 'Reading…';
-  try { const r = await Backup.scan([...files]); found = { ...r, drum: r.presets.filter((p) => p.kind === 'drum'), sample: r.presets.filter((p) => p.kind === 'sample'), synth: r.presets.filter((p) => p.kind === 'synth') };
-    const n = r.tape.length + r.album.length + r.presets.length; $('#fname').textContent = (files.length > 1 ? files.length + ' files' : files[0].name) + (r.bad ? `. ${r.bad} could not be read` : ''); if (!n) toast('No OP-1 sounds or tape found in these files'); }
-  catch (e) { found = null; $('#fname').textContent = 'Could not read this file: ' + e.message; } rows();
+  if (!files.length) return; $('#fname').textContent = 'Reading…'; $('#pick').disabled = true; found = null; rows();
+  try { const r = await Backup.scan([...files], (n, of) => { $('#fname').textContent = `Reading ${n} of ${of} files…`; }), by = (k) => r.presets.filter((p) => p.kind === k); found = { ...r, drum: by('drum'), sample: by('sample'), synth: by('synth') };
+    $('#fname').textContent = files.length > 1 ? files.length + ' files' : files[0].name;
+    if (!r.tape.length && !r.album.length && !r.presets.length) { $('#inote').textContent = 'No OP-1 sounds or tape in these files. The backup should hold .aif files.'; }
+    else { const o = await addSounds(r.presets), bits = [o.n ? o.n + ' sounds added to Presets.' : o.again ? 'These sounds are already in Presets.' : 'No sounds in this backup.']; if (o.n && o.again) bits.push(o.again + ' were already there.'); if (r.dbox) bits.push(r.dbox + ' D-Box kits skipped: Drizzle has no such engine.'); if (r.bad + o.failed) bits.push(r.bad + o.failed + ' files could not be read.');
+      if (r.tape.length || r.album.length) bits.push('To bring in the tape too, tick it and tap Import tape: it replaces those tracks.'); $('#inote').textContent = bits.join(' '); toast(bits[0]); } }
+  catch (e) { found = null; $('#fname').textContent = 'Could not read this file: ' + e.message; } $('#pick').disabled = false; rows();
 }
 $('#pick').onclick = () => $('#file').click(); $('#file').onchange = (e) => take([...e.target.files]).then(() => { $('#file').value = ''; }); addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); if (document.body.dataset.view === 'import') take([...e.dataTransfer.files]); });
 async function lay(a, ch, t) {
@@ -382,22 +420,17 @@ async function lay(a, ch, t) {
 }
 const TYPE = { string: 0, cluster: 1, fm: 2, pulse: 3, phase: 3, dsynth: 3, voltage: 3, digital: 4, dna: 4 }, FT = { delay: 0, spring: 1, grid: 2, nitro: 3, phone: 4, punch: 5, cwo: 6 };
 $('#doit').onclick = async () => {
-  const b = $('#doit'), want = (k) => $('#r' + k).checked, u = (v, d) => v == null ? d : Math.max(0, Math.min(1, v / 32767)); b.disabled = true; b.textContent = 'Importing…'; send({ k: 'play', on: false }); let added = 0;
+  const b = $('#doit'), want = (k) => $('#r' + k).checked; b.disabled = true; b.textContent = 'Importing…'; send({ k: 'play', on: false }); let t = 0;
   try {
-    if (want('tape')) for (const f of found.tape) { $('#inote').textContent = `Tape, track ${f.t + 1} of 4…`; await lay(Backup.aiff(await f.bytes()), -1, f.t); }
-    if (want('album')) for (const f of found.album) { $('#inote').textContent = 'Album, side ' + 'AB'[f.s] + '…'; const a = Backup.aiff(await f.bytes()); for (const c of [0, 1]) { const t = 4 + f.s * 2 + c; await lay(a, c, t); S.trk[t].pan = c ? 1 : -1; send({ k: 'trk', t, v: { ...S.trk[t] } }); } }
-    const name = (p) => p.name.replace(/[_-]+/g, ' '), nw = [];
-    if (want('drum')) for (const p of found.drum) nw.push({ name: name(p), eng: 5, p: [.5, 1, 1, 0], audio: p.audio, slots: Backup.slots(p) });
-    if (want('sample')) for (const p of found.sample) nw.push({ name: name(p), eng: 6, p: [.5, 0, 1, 1], audio: p.audio });
-    if (want('synth')) for (const p of found.synth) { const j = p.json, kn = j.knobs || [], ad = j.adsr || [], fx = FT[j.fx_type]; nw.push({ name: name(p), eng: TYPE[j.type] ?? (/dr/.test(j.type) ? 4 : 3), p: [0, 1, 2, 3].map((i) => u(kn[i], .5)), env: [u(ad[0], .02), u(ad[1], .6), u(ad[2], .7), u(ad[3], .4)], fx: fx == null ? null : [fx, [0, 1, 2, 3].map((i) => u(j.fx_params?.[i], .4)), !!j.fx_active] }); }
-    lib = [...nw, ...lib]; added = nw.length; if (added) put('kv', 'lib', lib); ui();
-    $('#inote').textContent = `Done. ${added ? added + ' sounds are in Presets. ' : ''}The tape is on the Tape screen.`; toast('Backup imported');
-  } catch (e) { $('#inote').textContent = 'Import stopped: ' + e.message; send({ k: 'write', t: 0, last: true }); }
-  b.disabled = false; b.textContent = 'Import selection';
+    if (want('tape')) for (const f of found.tape) { t = f.t; $('#inote').textContent = `Tape, track ${f.t + 1} of 4…`; await lay(Backup.aiff(await f.bytes()), -1, f.t); }
+    if (want('album')) for (const f of found.album) { $('#inote').textContent = 'Album, side ' + 'AB'[f.s] + '…'; const a = Backup.aiff(await f.bytes()); for (const c of [0, 1]) { t = 4 + f.s * 2 + c; await lay(a, c, t); S.trk[t].pan = c ? 1 : -1; send({ k: 'trk', t, v: { ...S.trk[t] } }); } }
+    $('#inote').textContent = 'Done. The tape is on the Tape screen.'; toast('Tape imported'); ui();
+  } catch (e) { $('#inote').textContent = 'Import stopped: ' + e.message; send({ k: 'write', t, last: true }); }
+  b.textContent = 'Import tape'; ready2();
 };
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 d
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 e
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
@@ -409,6 +442,7 @@ const ready = (async () => {
   db = await open(); if (!db) toast('This browser will not save your work between visits'); try { navigator.storage?.persist?.(); } catch (e) {}
   const kv = Object.fromEntries(await all('kv')); if (kv.state) for (const k in S) if (kv.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...kv.state.sq } : kv.state[k];
   ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
+  for (const p of lib) if (p.audio) { try { p.sid = newId(); await putSound(p.sid, p.audio); delete p.audio; } catch (e) { delete p.sid; } } if (kv.lib) put('kv', 'lib', lib); // older saves kept the sound inside the list
   for (const [key, d] of await all('chunks')) { const t = Math.floor(key / 1000), c = key % 1000; if (t < NT && c < SECS) { store[t][c] = d; peak(t, c, d); } }
   rows(); ui(); size(); frame();
 })();

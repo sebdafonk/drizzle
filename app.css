@@ -64,3 +64,4 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 .dial span{display:none}.dial b{font-weight:500}
 .dial .arc{stroke:var(--c)}.dial svg{width:clamp(56px,10.5vh,88px)}.dial b{color:var(--c)}
 #wake{position:fixed;left:50%;top:66px;transform:translateX(-50%);z-index:4;background:#FF5266;color:#0A0B0C;padding:0 26px;min-height:52px;border-radius:26px}#wake[hidden]{display:none}
+input[type=search]{width:100%;min-height:46px;font:inherit;font-size:17px;border:0;border-radius:14px;background:#fff;color:var(--ink);padding:0 16px;margin-bottom:8px;user-select:text;-webkit-user-select:text}.opt.four{grid-template-columns:repeat(4,1fr);margin-bottom:8px}dialog .pl{max-height:42vh}.row>button{padding:0 18px;background:var(--saf);color:var(--on)}

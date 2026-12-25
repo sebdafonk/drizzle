@@ -47,28 +47,30 @@ self.Backup = (() => {
     }
     return out;
   }
-  async function scan(files) {
+  async function scan(files, tell = () => {}) {
     let all = [];
     for (const f of files) all = all.concat(/\.zip$/i.test(f.name) ? await unzip(f) : [{ name: f.webkitRelativePath || f.name, bytes: () => f.arrayBuffer() }]);
     all = all.filter((f) => /\.aiff?$/i.test(f.name) && !/(^|\/)(\._|__MACOSX)/.test(f.name));
-    const r = { tape: [], album: [], presets: [], bad: 0 };
+    const r = { tape: [], album: [], presets: [], bad: 0, dbox: 0 };
+    let seen = 0;
     for (const f of all) {
+      if (++seen % 10 === 0) { tell(seen, all.length); await new Promise((r) => setTimeout(r)); }
       const b = f.name.split('/').pop().toLowerCase(); let m;
       if ((m = b.match(/^track_?([1-4])\.aiff?$/))) r.tape.push({ ...f, t: +m[1] - 1 });
       else if ((m = b.match(/^side_?([ab])\.aiff?$/))) r.album.push({ ...f, s: m[1] === 'a' ? 0 : 1 });
       else {
-        try {
-          const a = aiff(await f.bytes()), j = a.json || {}, drum = j.type === 'drum' || j.type === 'dbox' || (!j.type && /drum/i.test(f.name));
-          const kind = Array.isArray(j.start) || drum && j.type !== 'dbox' ? 'drum' : !j.type || j.type === 'sampler' ? 'sample' : j.type === 'dbox' ? 'skip' : 'synth';
-          if (kind === 'skip') { r.bad++; continue; }
-          r.presets.push({ kind, name: b.replace(/\.aiff?$/, ''), json: j, audio: kind === 'synth' ? null : pcm(a, -1, 0, SR * 20), frames: a.frames });
+        try { // only the settings are kept here; the sound is read again, one file at a time, when it is added
+          const a = aiff(await f.bytes()), j = a.json || {}, type = String(j.type || '').toLowerCase(), inDrum = /(^|\/)drum/i.test(f.name);
+          const kind = Array.isArray(j.start) || type === 'drum' || (!type && inDrum) ? 'drum' : !type || type === 'sampler' ? 'sample' : type === 'dbox' ? 'dbox' : 'synth';
+          if (kind === 'dbox') { r.dbox++; continue; } if (kind !== 'synth' && !a.frames) { r.bad++; continue; }
+          const dir = f.name.split('/').slice(0, -1).filter((x) => !/^(synth|drum|user|presets?|op-?1.*|backup.*)$/i.test(x)).pop() || '';
+          r.presets.push({ kind, name: b.replace(/\.aiff?$/, ''), dir, json: { ...j, type }, sound: kind === 'synth' ? null : async () => pcm(aiff(await f.bytes()), -1, 0, SR * 20) });
         } catch (e) { r.bad++; }
       }
     }
     return r;
   }
-  function slots(p) {
-    const j = p.json, n = p.audio.length;
+  function slots(j, n) {
     if (!Array.isArray(j.start) || !Array.isArray(j.end)) return Array.from({ length: 24 }, (_, i) => [Math.floor(i * n / 24), Math.floor((i + 1) * n / 24), 0, 1]);
     const top = Math.max(...j.end), k = top / 4096 > n * 1.02 ? top / n : 4096;
     return Array.from({ length: 24 }, (_, i) => [Math.floor((j.start[i] || 0) / k), Math.floor((j.end[i] || 0) / k), (j.pitch?.[i] || 0) / 512, Math.min(1.5, (j.volume?.[i] ?? 8192) / 8192)]);
