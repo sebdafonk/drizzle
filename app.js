@@ -106,10 +106,12 @@ function setVal(i, v) {
   if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
   paint(i); save();
 }
-const C = 2 * Math.PI * 31;
-$('#dials').innerHTML = [0, 1, 2, 3].map(() => `<div class="dial" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="31" fill="none" stroke="#352F5C" stroke-width="2.5"/><circle class="arc" cx="38" cy="38" r="31" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(90 38 38)"/></svg><div><b></b><span></span></div></div>`).join('');
+// four toy-like knobs, one colour each: an eight-lobed cap whose raindrop points at the value on the ring
+const C = 2 * Math.PI * 35, KNOB = ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'];
+const CAP = Array.from({ length: 97 }, (_, i) => { const a = i / 96 * 2 * Math.PI, r = 25.5 + 2.6 * Math.cos(a * 8); return (i ? 'L' : 'M') + (38 + r * Math.sin(a)).toFixed(2) + ' ' + (38 - r * Math.cos(a)).toFixed(2); }).join('') + 'Z';
+$('#dials').innerHTML = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="35" fill="none" stroke="#352F5C" stroke-width="2"/><circle class="arc" cx="38" cy="38" r="35" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(90 38 38)"/><g class="cap"><path d="${CAP}" fill="var(--c)"/><circle cx="38" cy="38" r="19" fill="none" stroke="#0A0B0C" stroke-opacity=".28" stroke-width="1.5"/><path d="M38 14.5C42 21 45 25 45 29a7 7 0 0 1-14 0C31 25 34 21 38 14.5Z" fill="#0A0B0C"/></g></svg><div><b></b><span></span></div></div>`).join('');
 const dials = $$('.dial');
-function paint(i) { const c = cur(), d = dials[i], n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
+function paint(i) { const c = cur(), d = dials[i], n = Math.round(c.v[i] * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = c.d[i]; d.querySelector('.cap').setAttribute('transform', `rotate(${180 + 360 * c.v[i]} 38 38)`); d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * c.v[i])} ${C}`); d.setAttribute('aria-label', c.d[i]); d.setAttribute('aria-valuenow', n); }
 dials.forEach((d, i) => {
   let y = 0, x = 0, v = 0;
   d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y = e.clientY; x = e.clientX; v = cur().v[i]; };
