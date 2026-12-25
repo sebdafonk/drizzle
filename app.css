@@ -63,3 +63,4 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 /* no parameter names on the dials; screen readers still get them from aria-label */
 .dial span{display:none}.dial b{font-weight:500}
 .dial .arc{stroke:var(--c)}.dial svg{width:clamp(56px,10.5vh,88px)}.dial b{color:var(--c)}
+#wake{position:fixed;left:50%;top:66px;transform:translateX(-50%);z-index:4;background:#FF5266;color:#0A0B0C;padding:0 26px;min-height:52px;border-radius:26px}#wake[hidden]{display:none}

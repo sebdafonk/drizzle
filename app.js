@@ -68,10 +68,20 @@ function defaultSample() {
 }
 let smpPk = [], smpLen = 3;
 const loadAudio = (drum, d, slots) => { if (!drum) { const n = 110, w = Math.max(1, Math.floor(d.length / n)); smpLen = d.length / SR; smpPk = Array.from({ length: n }, (_, i) => { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 4) m = Math.max(m, Math.abs(d[j] || 0)); return m; }); const M = Math.max(.01, ...smpPk); smpPk = smpPk.map((x) => x / M); } const c = d.slice(); send({ k: 'smp', drum: drum ? 1 : 0, d: c, slots }, [c.buffer]); };
-async function boot() {
-  const AC = window.AudioContext || window.webkitAudioContext;
+// Safari only lets sound start from inside a tap, and iPadOS can pause it at any time (call, lock, other app).
+// So the context is made directly in the Start tap, and every later tap or key wakes it if it sleeps.
+let beat = 0;
+function openAudio() {
+  if (ctx) { wake(); return; }
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-  ctx = new AC({ sampleRate: SR, latencyHint: 'interactive' }); ctx.resume();
+  const AC = window.AudioContext || window.webkitAudioContext; try { ctx = new AC({ sampleRate: SR, latencyHint: 'interactive' }); } catch (e) { ctx = new AC(); }
+  ctx.onstatechange = asleep; wake();
+  const q = ctx.createBufferSource(); q.buffer = ctx.createBuffer(1, 1, SR); q.connect(ctx.destination); q.start();
+}
+const wake = () => { if (ctx && ctx.state !== 'running') { const p = ctx.resume(); if (p) p.then(asleep, () => {}); } };
+const asleep = () => { $('#wake').hidden = !node || ctx.state === 'running'; };
+for (const t of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(t, wake, true);
+async function boot() {
   try { await ctx.audioWorklet.addModule('worklet.js'); } catch (e) {
     const src = await (await fetch('worklet.js')).text(); await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
   const wasm = Uint8Array.from(atob(self.DRIZZLE_WASM), (c) => c.charCodeAt(0));
@@ -81,8 +91,8 @@ async function boot() {
   const k = defaultKit(); loadAudio(true, S.kit?.d || k.d, S.kit?.slots || k.slots); loadAudio(false, S.smp?.d || defaultSample());
   sync(); for (let t = 0; t < NT; t++) for (let c = 0; c < SECS; c++) if (store[t][c]) { send({ k: 'load', t, c, d: store[t][c] }); store[t][c] = undefined; }
   const comp = () => send({ k: 'comp', v: Math.max(2, Math.min(8820, Math.round((ctx.outputLatency || ctx.baseLatency || 0) * SR))) }); comp(); setInterval(comp, 3000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) ctx.resume(); });
-  document.addEventListener('click', () => ctx.state !== 'running' && ctx.resume());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); setTimeout(asleep, 500); } }); setTimeout(asleep, 700);
+  setInterval(() => { if (ctx.state === 'running' && !document.hidden && performance.now() - beat > 4000) toast('The sound engine is not answering. Reload the page: your tape is saved.'); }, 5000); beat = performance.now();
 }
 function sync() {
   send({ k: 'eng', e: S.eng }); S.P.forEach((p, e) => p.forEach((v, i) => send({ k: 'par', e, i, v }))); S.env.forEach((v, i) => send({ k: 'env', i, v }));
@@ -91,7 +101,7 @@ function sync() {
 }
 function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
 function hear(m) {
-  if (m.k === 'pos') { pos = m.p; wv = m.w; dirty = true; }
+  if (m.k === 'pos') { beat = performance.now(); pos = m.p; wv = m.w; dirty = true; }
   else if (m.k === 'chunk') { peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
   else if (m.k === 'state') { if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; $('#play').setAttribute('aria-pressed', playing); $('#rec').setAttribute('aria-pressed', recording); $('#rev').setAttribute('aria-pressed', rev); }
   else if (m.k === 'sq') { if (live()) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; m.ns.forEach(hit); light(); dirty = true; } }
@@ -174,7 +184,7 @@ function press(id, k, v) {
   const ns = notes(base() + k); if (old && old.k != null) { if (old.ns.join() === ns.join()) { old.k = k; light(); return; } stop(old); }
   const fresh = ![...held.values()].some((h) => h.k != null), m = S.sq.m, mute = sq.on && !sq.write;
   held.set(id, { k, ns, mute });
-  if (mute) { if (LIST(m)) { if (S.sq.hold && fresh && sq.keep.length && sq.last === base() + k) sq.keep = []; else { sq.keep = [...ns]; sq.last = base() + k; tune(base() + k); } feed(); } else if (m === 5) { duoKey(k); } else { if (fresh) sq.keep = []; feed(); } }
+  if (mute) { ns.forEach(hit); if (LIST(m) && !steps0()) toast('This pattern is empty. Fill it, or turn Seq off'); if (LIST(m)) { if (S.sq.hold && fresh && sq.keep.length && sq.last === base() + k) sq.keep = []; else { sq.keep = [...ns]; sq.last = base() + k; tune(base() + k); } feed(); } else if (m === 5) { duoKey(k); } else { if (fresh) sq.keep = []; feed(); } }
   else { for (const n of ns) { cnt[n] = (cnt[n] || 0) + 1; hit(n); send({ k: 'on', n, v: ns.length > 1 ? v * .72 : v }); } if (sq.write && S.sq.m === 0) { S.sq.steps[sq.at] = [...ns]; move(1); } }
   light();
 }
@@ -186,6 +196,7 @@ const TRIGS = [['All', []], ['1 of 2', [1, 0]], ['3 of 4', [1, 1, 0, 1]], ['3 in
 const RATES = [['1/4', 1], ['1/8', .5], ['1/8 T', 1 / 3], ['1/16', .25], ['1/16 T', 1 / 6], ['1/32', .125]], FALLS = [['Drizzle', [3, 4, 5, 7, 6, 8, 9, 11]], ['Shower', [2, 3, 4, 5, 3, 4, 5, 6]], ['Slow', [8, 11, 13, 16, 9, 12, 14, 15]], ['Even', [4, 8, 4, 8, 4, 8, 4, 8]]];
 const DROW = [0, 2, 3, 4, 6, 8, 11, 14], DNAME = ['Kick', 'Snare', 'Rim', 'Clap', 'Hat', 'Open', 'Tom', 'Bell'];
 const sq = { on: false, write: false, at: 0, tr: 0, keep: [], duo: [], sel: 0, last: null }; let sqi = -1, sqn = [], rip = [];
+const steps0 = () => S.sq.m === 0 ? S.sq.steps.slice(0, S.sq.len).some((x) => x.length) : S.sq.m === 1 ? bits().some(Boolean) : S.sq.line.some((y) => y >= 0);
 const snap = (n) => { if (!drums()) while (!inScale(n)) n--; return n; };
 const rowNote = (r) => { if (drums()) return 48 + DROW[r]; const sc = scaleOf(), M = sc || SCALES[8][1], b = 48 + S.oct * 12 + (sc ? S.scale.r : 0); return b + 12 * Math.floor(r / M.length) + M[r % M.length]; };
 const bits = () => drums() ? S.sq.drum : S.sq.tune;
@@ -264,11 +275,16 @@ const choose = (cls, names, get, set) => { const g = el('div', { className: 'opt
 const done = () => el('div', { className: 'act' }, el('button', { className: 'go', textContent: 'Done', onclick: () => $('#dlg').close() }));
 $('#scale').onclick = () => sheet('Scale', el('p', { textContent: 'Keys outside the scale turn dark and play the nearest scale note below.' }), choose('r', ROOTS, () => S.scale.r, (i) => { S.scale.r = i; }), choose('', SCALES.map((x) => x[0]), () => S.scale.t, (i) => S.scale.t = i), done());
 $('#chord').onclick = () => sheet('Chords', el('p', { textContent: 'One key plays a whole chord. Triad, 7th and 9th follow your scale. The others keep the same shape on every key.' }), choose('', CHORDS.map((x) => x[0]), () => S.chord, (i) => S.chord = i), done());
+const touch = 'ontouchstart' in window;
 const at = (e) => { const k = document.elementFromPoint(e.clientX, e.clientY)?.closest('#keys [data-n]'); if (!k) return [null, 0]; const r = k.getBoundingClientRect(); return [+k.dataset.n, .5 + .5 * Math.min(1, Math.max(0, (e.clientY - r.top) / r.height * 1.2))]; };
-$('#keys').onpointerdown = (e) => { e.preventDefault(); try { e.target.releasePointerCapture(e.pointerId); } catch (x) {} held.set(e.pointerId, { k: null }); press(e.pointerId, ...at(e)); };
+$('#keys').onpointerdown = (e) => { if (touch && e.pointerType === 'touch') return; e.preventDefault(); try { e.target.releasePointerCapture(e.pointerId); } catch (x) {} held.set(e.pointerId, { k: null }); press(e.pointerId, ...at(e)); };
 addEventListener('pointermove', (e) => { if (held.has(e.pointerId)) press(e.pointerId, ...at(e)); });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => held.has(e.pointerId) && release(e.pointerId));
-$('#keys').addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); addEventListener('contextmenu', (e) => e.preventDefault()); addEventListener('gesturestart', (e) => e.preventDefault());
+// fingers are read straight from touch events: Safari can drop pointer events on a surface that blocks scrolling
+{ const K = $('#keys'), each = (e, f) => { for (const x of e.changedTouches) f('t' + x.identifier, x); };
+  K.addEventListener('touchstart', (e) => { if (ctx?.state === 'running') e.preventDefault(); each(e, (id, x) => press(id, ...at(x))); }, { passive: false });
+  K.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); each(e, (id, x) => held.has(id) && press(id, ...at(x))); }, { passive: false });
+  for (const t of ['touchend', 'touchcancel']) K.addEventListener(t, (e) => each(e, (id) => held.has(id) && release(id))); } addEventListener('contextmenu', (e) => e.preventDefault()); addEventListener('gesturestart', (e) => e.preventDefault());
 addEventListener('blur', () => { [...held.keys()].forEach(release); if (!sq.on) send({ k: 'panic' }); });
 const PC = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyR: 5, KeyF: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
 addEventListener('keydown', (e) => { if (!node || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('#dlg').open) return; const i = PC[e.code] ?? -1; if (i >= 0) press(e.code, i, .85); else if (e.code === 'KeyZ') oct(-1); else if (e.code === 'KeyX') oct(1); else if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); $('#play').click(); } });
@@ -327,16 +343,17 @@ function lanes(c, a, n, full) {
   if (full) { g.strokeStyle = S.loop.on ? '#FFFFFF' : '#6C7478'; g.lineWidth = S.loop.on ? 5 : 3; g.setLineDash([12, 8]); g.beginPath(); g.roundRect(X(S.loop.a), 2, X(S.loop.b) - X(S.loop.a), H - 4, 14); g.stroke(); g.setLineDash([]); }
   g.fillStyle = '#E9F2EC'; g.fillRect(X(pos) - 2, 0, full ? 5 : 4, H);
 }
-const still = matchMedia('(prefers-reduced-motion: reduce)'), hit = (n) => hits.push({ n, t: performance.now() / 1000 }); let hits = [], lvl = 0, lastDraw = 0;
+const still = matchMedia('(prefers-reduced-motion: reduce)'), hit = (n) => { hits.push({ n, t: performance.now() / 1000 }); dirty = true; }; let hits = [], lvl = 0, lastDraw = 0;
 function frame() {
   requestAnimationFrame(frame); if (!dirty) return; dirty = false; const v = document.body.dataset.view;
   if (v === 'play') {
     $('#mt').textContent = fmt(pos); if ($('#mc').width) lanes($('#mc'), 0, SR * SECS, false);
     if ($('#screen').classList.contains('sq')) { size(); if (drawSeq()) dirty = true; return; }
     const c = $('#wave'), k = Math.min(2, devicePixelRatio || 1), now = performance.now(); if (!c.width || !c.height) return;
-    if (!still.matches) { dirty = true; if (now - lastDraw < 31) return; } // 30 pictures a second is enough, and kind to older iPads
+    const calm = still.matches && !hits.some((h) => now / 1000 - h.t < 2.5); // with Reduce Motion on, the picture only moves while notes sound
+    if (!calm) { dirty = true; if (now - lastDraw < 31) return; } // 30 pictures a second is enough, and kind to older iPads
     lastDraw = now; hits = hits.filter((h) => now / 1000 - h.t < 7).slice(-14); let m = 0; for (const x of wv) m = Math.max(m, Math.abs(x)); lvl += (Math.min(1, m * 1.6) - lvl) * (m * 1.6 > lvl ? .6 : .12);
-    Scenes.draw(c.getContext('2d'), c.width / k, c.height / k, k, { t: now / 1000, lv: still.matches ? 0 : lvl, hits: still.matches ? [] : hits, eng: S.eng, fx: fxed, v: fxed >= 0 ? S.FX[fxed] : S.P[S.eng], pk: smpPk, len: smpLen, rate: (n) => 2 ** ((n - 60) / 12 + (S.P[6][0] - .5) * 2) });
+    Scenes.draw(c.getContext('2d'), c.width / k, c.height / k, k, { t: now / 1000, lv: calm ? 0 : lvl, hits, eng: S.eng, fx: fxed, v: fxed >= 0 ? S.FX[fxed] : S.P[S.eng], pk: smpPk, len: smpLen, rate: (n) => 2 ** ((n - 60) / 12 + (S.P[6][0] - .5) * 2) });
   } else if (v === 'tape' && $('#lc').width) { if (view.n < SR * SECS && (pos > view.a + view.n || pos < view.a)) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
 }
 
@@ -375,6 +392,14 @@ $('#doit').onclick = async () => {
   b.disabled = false; b.textContent = 'Import selection';
 };
 
+/* ---- a tap on the name shows what is going on, for troubleshooting ---- */
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 b
+Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
+Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
+Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
+Seq: ${sq.on ? 'on' : 'off'}, reduce motion: ${still.matches ? 'on' : 'off'}
+Saving: ${db ? 'yes' : 'no'}` }), el('div', { className: 'act' }, el('button', { textContent: 'Play a test note', onclick: () => { wake(); send({ k: 'eng', e: S.eng }); send({ k: 'on', n: 60, v: .9 }); hit(60); setTimeout(() => send({ k: 'off', n: 60 }), 600); } }), done()));
+
 /* ---- start ---- */
 const ready = (async () => {
   db = await open(); if (!db) toast('This browser will not save your work between visits'); try { navigator.storage?.persist?.(); } catch (e) {}
@@ -383,6 +408,6 @@ const ready = (async () => {
   for (const [key, d] of await all('chunks')) { const t = Math.floor(key / 1000), c = key % 1000; if (t < NT && c < SECS) { store[t][c] = d; peak(t, c, d); } }
   rows(); ui(); size(); frame();
 })();
-$('#go').onclick = async () => { const b = $('#go'); b.disabled = true; b.textContent = 'Loading…'; const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { b.textContent = 'No audio here'; return; } try { await boot0(); $('#start').remove(); } catch (e) { b.disabled = false; b.textContent = 'Try again'; $('#start p').textContent = 'The sound engine could not start: ' + e.message; } };
+$('#go').onclick = async () => { const b = $('#go'); if (window.AudioContext || window.webkitAudioContext) openAudio(); b.disabled = true; b.textContent = 'Loading…'; const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { b.textContent = 'No audio here'; return; } try { await boot0(); $('#start').remove(); } catch (e) { b.disabled = false; b.textContent = 'Try again'; $('#start p').textContent = 'The sound engine could not start: ' + e.message; } };
 const boot0 = async () => { await ready; await boot(); };
 }
