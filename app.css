@@ -7,7 +7,7 @@ button:disabled{opacity:.4}button:focus-visible,input:focus-visible,[role=slider
 h1,h2,p{margin:0}.grow{flex:1}.nb{white-space:nowrap}
 header{display:flex;align-items:center;gap:8px;flex:none}h1{font-size:26px;margin-right:12px}
 nav{display:flex;background:var(--pan);border-radius:24px;padding:2px}nav button{border-radius:22px;padding:0 18px}
-[data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import]{background:var(--ink);color:var(--bg)}
+[data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import],[data-view=export] [data-go=export]{background:var(--ink);color:var(--bg)}
 .pill{padding:0 14px}.bpm{display:flex;align-items:center;background:var(--pan);border-radius:14px}.bpm button{width:40px}.bpm span{width:66px;text-align:center}
 .round{width:58px;border-radius:24px;background:var(--hi);display:grid;place-items:center}#rec{background:var(--saf);color:var(--on)}
 #rec[aria-pressed=true]{background:#F0603C;animation:p 1s infinite alternate}@keyframes p{to{background:#C8401F}}
@@ -33,7 +33,7 @@ main{flex:1;min-height:0}main section{display:none;height:100%}
 #lc{flex:1;background:var(--scr);border-radius:16px;height:100%;touch-action:none}
 #tools{display:flex;gap:6px;flex:none}#tools button{flex:1;padding:0 8px}#tools label{flex:2.2;background:var(--pan);border-radius:14px;display:flex;align-items:center;gap:10px;padding:0 14px;font-weight:600}
 input[type=range]{accent-color:var(--saf);flex:1;height:32px}output{width:42px}
-[data-view=import] #v-import{display:flex;gap:24px}[data-view=import] footer{display:none}
+[data-view=import] #v-import,[data-view=export] #v-export{display:flex;gap:24px}[data-view=import] footer,[data-view=export] footer{display:none}
 .card{width:36%;background:var(--scr);color:var(--si);border-radius:26px;padding:26px;display:flex;flex-direction:column;justify-content:space-between;gap:16px}.card h2{font-size:clamp(28px,3.6vw,42px);line-height:1.05;margin-bottom:12px}.card p{font-size:18px;line-height:1.4}.card button{width:100%;background:var(--lil);color:var(--lid);border-radius:26px;min-height:54px;margin-top:10px}
 .list{flex:1;display:flex;flex-direction:column;justify-content:space-between;overflow:auto}.row{display:flex;align-items:center;gap:16px;padding:14px 4px;border-bottom:1px solid var(--hi)}.row input{width:28px;height:28px;accent-color:var(--saf);flex:none}.row div{flex:1}.row b{font-size:20px;display:block}.row small{font-size:15px;color:var(--mut)}.row em{font-style:normal;font-weight:600;font-size:15px;background:var(--hi);border-radius:16px;padding:6px 12px;white-space:nowrap}.row em.ap{background:var(--lil);color:var(--lid)}.row.off{opacity:.5}
 .foot{display:flex;gap:20px;align-items:center;padding-top:14px}.foot p{flex:1;color:var(--mut)}#doit{background:var(--saf);color:var(--on);border-radius:28px;min-height:56px;padding:0 28px;font-size:18px}
@@ -48,7 +48,7 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 #start{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;text-align:center;padding:24px;z-index:5}#start h2{font-size:72px;line-height:1}#start p{font-size:19px;margin:16px auto;max-width:440px;color:var(--mut)}#start button{background:var(--saf);color:var(--on);font-size:22px;border-radius:32px;padding:0 56px;min-height:64px}#start .small{font-size:14px}#start a{color:var(--ink)}
 @media(max-width:900px){body{padding:8px 10px}header{flex-wrap:wrap}h1{display:none}nav button{padding:0 12px}.grow{display:none}.round{width:48px}
 [data-view=play] #v-play{grid-template:44px minmax(0,1fr) 44px 48px/minmax(0,1fr)}#engines,#fx{display:flex;flex-direction:row;overflow-x:auto}#engines button,#fx button{flex:none;padding:0 16px}#dials{grid-template-columns:1fr 1fr}#screen{padding:12px}.hd{grid-template-columns:36px 44px 40px 40px;gap:3px}.hd button{font-size:12px}#tools{flex-wrap:wrap}#tools label{flex:1 0 100%;min-height:44px;order:9}
-#sqm,#sqc{flex-wrap:wrap}#sqm button,#sqc button{flex:1 0 13%}[data-view=import] #v-import{flex-direction:column;overflow:auto}.card{width:100%}.list{overflow:visible}.foot{flex-wrap:wrap}.k{width:5.4%}.oct{width:50px}.mus{width:66px}.oct button,.mus button,.mus b{font-size:13px}.opt{grid-template-columns:repeat(3,1fr)}#keys{gap:3px}}
+#sqm,#sqc{flex-wrap:wrap}#sqm button,#sqc button{flex:1 0 13%}[data-view=import] #v-import,[data-view=export] #v-export{flex-direction:column;overflow:auto}.card{width:100%}.list{overflow:visible}.foot{flex-wrap:wrap}.k{width:5.4%}.oct{width:50px}.mus{width:66px}.oct button,.mus button,.mus b{font-size:13px}.opt{grid-template-columns:repeat(3,1fr)}#keys{gap:3px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* neon screens: --ac and --hot come from the scene on show */
 #screen{--ac:#57EFA4;--hot:#FF5266;color:#fff}.arc{stroke:var(--ac)}#sname{color:var(--ac)}#tabs [aria-pressed=true],#sqm [aria-pressed=true],#sqc [aria-pressed=true]{background:var(--ac);color:#0A0B0C}
@@ -65,3 +65,6 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 .dial .arc{stroke:var(--c)}.dial svg{width:clamp(56px,10.5vh,88px)}.dial b{color:var(--c)}
 #wake{position:fixed;left:50%;top:66px;transform:translateX(-50%);z-index:4;background:#FF5266;color:#0A0B0C;padding:0 26px;min-height:52px;border-radius:26px}#wake[hidden]{display:none}
 input[type=search]{width:100%;min-height:46px;font:inherit;font-size:17px;border:0;border-radius:14px;background:#fff;color:var(--ink);padding:0 16px;margin-bottom:8px;user-select:text;-webkit-user-select:text}.opt.four{grid-template-columns:repeat(4,1fr);margin-bottom:8px}dialog .pl{max-height:42vh}.row>button{padding:0 18px;background:var(--saf);color:var(--on)}
+.opt.two{grid-template-columns:1fr 1fr;margin:8px 0 10px}.card .opt button{background:var(--sc);color:var(--si);min-height:48px;margin:0}.card .opt [aria-pressed=true]{background:#57EFA4;color:#0A0B0C}#v-export .row>button:last-child{min-width:96px}#v-export .row [aria-pressed]{background:var(--hi);font-size:14px;padding:0 12px}#v-export .row [aria-pressed=true]{background:var(--lil);color:var(--lid)}
+@media(max-width:1000px){nav button{padding:0 12px}}
+@media(max-width:900px){header{gap:5px}nav button{padding:0 9px}.pill{padding:0 9px}.bpm button{width:32px}.bpm span{width:58px;font-size:15px}.round{width:42px}}

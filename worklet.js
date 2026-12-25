@@ -80,6 +80,7 @@ class Drizzle extends AudioWorkletProcessor {
       case 'click': this.click = m.on; this.bpm = m.bpm; break;
       case 'vol': this.vol = m.v; break;
       case 'load': this.tr[m.t].ch[m.c] = m.d; break;
+      case 'get': { const d = this.tr[m.t].ch[m.c]; this.port.postMessage({ k: 'got', id: m.id, d: d ? d.slice() : null }); break; }
       case 'lift': case 'cut': {
         this.setRec(false); const { t, a, b } = m, clip = new Int16Array(b - a), cut = m.k === 'cut';
         if (cut) this.begin('cut');

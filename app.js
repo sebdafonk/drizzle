@@ -51,7 +51,7 @@ async function putSound(id, f) { const d = new Int16Array(f.length); for (let i 
 async function getSound(id) { let d = loose.get(id); const b = await shelf; if (!d && b) d = await new Promise((ok) => { const q = b.transaction('audio').objectStore('audio').get(id); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }); return d ? Float32Array.from(d, (v) => v / 32768) : null; }
 async function dropSounds(ids) { ids.forEach((i) => loose.delete(i)); const b = await shelf; if (b) { const o = b.transaction('audio', 'readwrite').objectStore('audio'); ids.forEach((i) => o.delete(i)); } }
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-let st; const keep = () => put('kv', 'state', JSON.parse(JSON.stringify(S))), save = () => { clearTimeout(st); st = setTimeout(keep, 250); }; addEventListener('pagehide', () => node && keep());
+let st; const keep = () => put('kv', 'state', JSON.parse(JSON.stringify(S))), save = () => { stale(); clearTimeout(st); st = setTimeout(keep, 250); }; addEventListener('pagehide', () => node && keep());
 
 /* ---- audio ---- */
 function defaultKit() {
@@ -112,9 +112,10 @@ function sync() {
 function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
 function hear(m) {
   if (m.k === 'pos') { beat = performance.now(); pos = m.p; wv = m.w; dirty = true; }
-  else if (m.k === 'chunk') { peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
+  else if (m.k === 'chunk') { stale(); peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
   else if (m.k === 'state') { if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; $('#play').setAttribute('aria-pressed', playing); $('#rec').setAttribute('aria-pressed', recording); $('#rev').setAttribute('aria-pressed', rev); }
   else if (m.k === 'sq') { if (live()) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; m.ns.forEach(hit); light(); dirty = true; } }
+  else if (m.k === 'got') { const f = asks.get(m.id); asks.delete(m.id); f?.(m.d); }
   else if (m.k === 'undo') { undoN = m.n; $('#undo').disabled = !m.n; }
   else if (m.k === 'clip') { clipN = m.n; $('#paste').disabled = false; toast('Copied ' + (m.n / SR).toFixed(1) + ' s. Move the tape, then Paste'); }
 }
@@ -317,7 +318,7 @@ const bpm = (d) => { S.bpm = Math.max(40, Math.min(220, S.bpm + d)); send({ k: '
 for (const [id, d] of [['#bpmup', 1], ['#bpmdn', -1]]) { let h; const b = $(id), stop = () => clearInterval(h); b.onclick = () => bpm(d); b.onpointerdown = () => { stop(); let w = 0; h = setInterval(() => ++w > 4 && bpm(d), 90); }; b.onpointerup = b.onpointerleave = b.onpointercancel = stop; }
 $('#click').onclick = () => { S.click = !S.click; bpm(0); };
 $$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go)); $('#mini').onclick = () => go('tape');
-const go = (v) => { document.body.dataset.view = v; size(); dirty = true; };
+const go = (v) => { document.body.dataset.view = v; size(); dirty = true; if (v === 'export') xrows(); };
 
 /* ---- tape screen ---- */
 const TRKC = ['#5A84FF', '#57EFA4', '#FF5266', '#CFCBFA', '#35A592', '#8E85DE', '#9DB4FF', '#FF98A3'];
@@ -387,7 +388,7 @@ function rows() {
     if (r.tape) return el('label', { className: 'row' + (has ? '' : ' off') }, el('input', { type: 'checkbox', checked: false, disabled: !has, id: 'r' + r.k, onchange: ready2 }), text, tag);
     return el('div', { className: 'row' + (has ? '' : ' off') }, text, tag, ...(has ? [el('button', { textContent: 'Open', onclick: () => { shelfTab = { synth: 1, drum: 2, sample: 3 }[r.k]; openPresets(); } })] : [])); })); ready2();
 }
-const ready2 = () => { $('#doit').disabled = !found || !['tape', 'album'].some((k) => $('#r' + k)?.checked); };
+let proj = null; const ready2 = () => { $('#doit').disabled = !proj && (!found || !['tape', 'album'].some((k) => $('#r' + k)?.checked)); };
 const u15 = (v, d) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / 32767)) : d;
 async function addSounds(list) {
   const have = new Set(lib.filter((p) => p.op1).map((p) => p.eng + '|' + (p.dir || '') + '|' + p.file)), nw = []; let failed = 0, again = 0;
@@ -405,6 +406,8 @@ async function addSounds(list) {
 }
 async function take(files) {
   if (!files.length) return; $('#fname').textContent = 'Reading…'; $('#pick').disabled = true; found = null; rows();
+  proj = null; $('#doit').textContent = 'Import tape';
+  if (files.length === 1 && /\.zip$/i.test(files[0].name)) { try { const z = await Backup.unzip(files[0]); if (z.some((x) => x.name === 'project.json')) { try { proj = await readProject(z); const n = proj.m.tape.filter((x) => x.length).length; $('#fname').textContent = files[0].name; $('#inote').textContent = `Drizzle project saved on ${new Date(proj.m.saved).toLocaleString()}, ${n} recorded track${n === 1 ? '' : 's'}. Opening it replaces your current tape and settings: export them first if you want to keep them.`; $('#doit').textContent = 'Open project'; } catch (e) { $('#fname').textContent = 'Could not open this project: ' + e.message; } $('#pick').disabled = false; rows(); return; } } catch (e) {} }
   try { const r = await Backup.scan([...files], (n, of) => { $('#fname').textContent = `Reading ${n} of ${of} files…`; }), by = (k) => r.presets.filter((p) => p.kind === k); found = { ...r, drum: by('drum'), sample: by('sample'), synth: by('synth') };
     $('#fname').textContent = files.length > 1 ? files.length + ' files' : files[0].name;
     if (!r.tape.length && !r.album.length && !r.presets.length) { $('#inote').textContent = 'No OP-1 sounds or tape in these files. The backup should hold .aif files.'; }
@@ -420,6 +423,7 @@ async function lay(a, ch, t) {
 }
 const TYPE = { string: 0, cluster: 1, fm: 2, pulse: 3, phase: 3, dsynth: 3, voltage: 3, digital: 4, dna: 4 }, FT = { delay: 0, spring: 1, grid: 2, nitro: 3, phone: 4, punch: 5, cwo: 6 };
 $('#doit').onclick = async () => {
+  if (proj) { const p = proj; proj = null; $('#doit').disabled = true; try { await openProject(p); } catch (e) { $('#inote').textContent = 'Opening stopped: ' + e.message; } $('#doit').textContent = 'Import tape'; ready2(); return; }
   const b = $('#doit'), want = (k) => $('#r' + k).checked; b.disabled = true; b.textContent = 'Importing…'; send({ k: 'play', on: false }); let t = 0;
   try {
     if (want('tape')) for (const f of found.tape) { t = f.t; $('#inote').textContent = `Tape, track ${f.t + 1} of 4…`; await lay(Backup.aiff(await f.bytes()), -1, f.t); }
@@ -429,8 +433,72 @@ $('#doit').onclick = async () => {
   b.textContent = 'Import tape'; ready2();
 };
 
+/* ---- export ---- */
+const asks = new Map(); let askId = 0;
+const second = (t, c) => peaks[t][c] ? new Promise((ok) => { const id = ++askId; asks.set(id, ok); send({ k: 'get', t, c, id }); }) : null; // one second of one track, straight from the tape
+const rest = () => new Promise((r) => setTimeout(r));
+const stamp = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
+function tapeEnd() { let e = 0; for (const T of peaks) for (let c = SECS - 1; c >= 0; c--) if (T[c]) { let b = BINS - 1; while (b >= 0 && T[c][b] < 2) b--; if (b >= 0) { e = Math.max(e, c * SR + (b + 1) * SR / BINS); break; } } return e; }
+let xLoop = false; const span = () => xLoop ? [Math.floor(S.loop.a), Math.floor(S.loop.b)] : [0, tapeEnd()];
+async function halt() { if (playing || recording) { send({ k: 'play', on: false }); await new Promise((r) => setTimeout(r, 400)); } }
+async function mixdown(say) { // the same sums as the tape screen: volume, pan, mute, solo and the output limiter
+  const [a, b] = span(), f = Pack.sink(), solo = S.trk.some((k) => k.solo), G = S.trk.map((k) => { const g = !k.mute && (!solo || k.solo) ? k.g : 0, p = (k.pan + 1) * Math.PI / 4; return [g * Math.cos(p) * 1.3 / 32768, g * Math.sin(p) * 1.3 / 32768]; });
+  const lim = (x) => { x *= .8; return x > 3 ? 1 : x < -3 ? -1 : x * (27 + x * x) / (27 + 9 * x * x); }; f.add(Pack.wavHead(b - a, 2));
+  for (let c = Math.floor(a / SR); c * SR < b; c++) { const i0 = Math.max(0, a - c * SR), i1 = Math.min(SR, b - c * SR), L = new Float32Array(SR), R = new Float32Array(SR);
+    for (let t = 0; t < NT; t++) { const [l, r] = G[t]; if (!l && !r) continue; const d = await second(t, c); if (d) for (let i = i0; i < i1; i++) { L[i] += d[i] * l; R[i] += d[i] * r; } }
+    const o = new Int16Array((i1 - i0) * 2); for (let i = i0; i < i1; i++) { o[(i - i0) * 2] = Math.round(lim(L[i]) * 32767); o[(i - i0) * 2 + 1] = Math.round(lim(R[i]) * 32767); } f.add(o); if (c % 5 === 0) { say((c * SR - a) / (b - a)); await rest(); } }
+  return new File([f.end().blob], `Drizzle-mix-${stamp()}.wav`, { type: 'audio/wav' });
+}
+async function stems(say) { // raw tracks, all the same length so they line up in any studio software
+  const [a, b] = span(), used = S.trk.map((_, t) => t).filter((t) => peaks[t].some(Boolean)), out = [], none = new Int16Array(SR);
+  for (const [n, t] of used.entries()) { const f = Pack.sink(); f.add(Pack.wavHead(b - a, 1)); for (let c = Math.floor(a / SR); c * SR < b; c++) { const d = await second(t, c) || none; f.add(d.slice(Math.max(0, a - c * SR), Math.min(SR, b - c * SR))); if (c % 8 === 0) { say((n + (c * SR - a) / (b - a)) / used.length); await rest(); } } out.push({ name: `track-${t + 1}.wav`, ...f.end() }); }
+  return new File([Pack.zip(out)], `Drizzle-tracks-${stamp()}.zip`, { type: 'application/zip' });
+}
+const i16 = (f) => { const d = new Int16Array(f.length); for (let i = 0; i < d.length; i++) d[i] = Math.max(-1, Math.min(1, f[i])) * 32767; return d; };
+async function project(say) {
+  const files = [], meta = { app: 'drizzle', format: 1, saved: new Date().toISOString(), state: JSON.parse(JSON.stringify(S)), tape: [], lib: [], kit: S.kit ? { slots: S.kit.slots } : null, smp: !!S.smp }, one = (name, d) => { const f = Pack.sink(); f.add(d); files.push({ name, ...f.end() }); };
+  for (let t = 0; t < NT; t++) { const f = Pack.sink(), at = []; for (let c = 0; c < SECS; c++) if (peaks[t][c]) { const d = await second(t, c); if (d) { at.push(c); f.add(d); } if (c % 8 === 0) { say((t + c / SECS) / NT * .7); await rest(); } } meta.tape.push(at); if (at.length) files.push({ name: `tape/${t + 1}.pcm`, ...f.end() }); }
+  if (S.kit) one('kit.pcm', i16(S.kit.d)); if (S.smp) one('sample.pcm', i16(S.smp.d));
+  const keepers = lib.filter((p) => xOp1 || !p.op1); for (const [n, p] of keepers.entries()) { if (p.sid) { const d = await getSound(p.sid); if (!d) continue; one(`sounds/${p.sid}.pcm`, i16(d)); } meta.lib.push(p); if (n % 6 === 0) { say(.7 + n / keepers.length * .3); await rest(); } }
+  one('project.json', Pack.text(JSON.stringify(meta))); return new File([Pack.zip(files)], `Drizzle-project-${stamp()}.zip`, { type: 'application/zip' });
+}
+let xOp1 = true, busy = false; const made = {};
+const hosted = /claude/.test(location.hostname); // a page inside Claude is not allowed to save files
+async function saveFile(f) {
+  if (touch && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const XR = [['mix', 'Stereo mix', 'One WAV file, as you hear it on the Tape screen, at normal speed', mixdown], ['stems', 'Separate tracks', 'One WAV per track, in a .zip, without volume or pan', stems], ['project', 'Project', 'Tape, sounds, presets and settings in one file, to reopen in Drizzle', project]];
+function xrows() {
+  const [a, b] = span(), n = Math.max(0, b - a), empty = !tapeEnd(); $('#xall').setAttribute('aria-pressed', !xLoop); $('#xloop').setAttribute('aria-pressed', xLoop); $('#xlen').textContent = empty ? 'The tape is empty' : `${fmt(n)} to export. The project always holds everything.`;
+  const nOp = lib.filter((p) => p.op1).length;
+  $('#xrows').replaceChildren(...XR.map(([k, name, about, make]) => { const f = made[k], tag = el('em', { textContent: f ? (f.size / 1e6).toFixed(1) + ' MB' : k === 'mix' ? 'WAV' : k === 'stems' ? '.zip' : 'Backup' });
+    const b = el('button', { textContent: f ? 'Save' : 'Create', disabled: busy || hosted || !node || (k !== 'project' && empty), onclick: async () => {
+      if (made[k]) { saveFile(made[k]); return; } busy = true; xrows(); await halt(); const say = (q) => { $('#xnote').textContent = `Making the ${name.toLowerCase()}, ${Math.round(Math.max(0, Math.min(1, q)) * 100)} %`; };
+      try { say(0); made[k] = await make(say); $('#xnote').textContent = 'Ready. Tap Save, then choose Save to Files.'; } catch (e) { $('#xnote').textContent = 'Export stopped: ' + e.message; } busy = false; xrows(); } });
+    return el('div', { className: 'row' }, el('div', {}, el('b', { textContent: name }), el('small', { textContent: about })), ...(k === 'project' && nOp ? [act(`${nOp} OP-1 sounds: ${xOp1 ? 'in' : 'out'}`, () => { xOp1 = !xOp1; delete made.project; xrows(); }, xOp1)] : []), tag, b); }));
+  if (hosted) $('#xnote').textContent = 'Saving files is blocked inside Claude. Open Drizzle on your own site to export.';
+}
+const stale = () => { for (const k in made) delete made[k]; if (!busy && document.body.dataset.view === 'export') xrows(); };
+$('#xall').onclick = () => { xLoop = false; delete made.mix; delete made.stems; xrows(); }; $('#xloop').onclick = () => { xLoop = true; delete made.mix; delete made.stems; xrows(); };
+/* opening a project: everything is read and checked first, then it takes the place of the current one */
+async function readProject(all) {
+  const get = async (n) => { const f = all.find((x) => x.name === n); return f ? new Int16Array(await f.bytes()) : null; }, m = JSON.parse(new TextDecoder().decode(await all.find((x) => x.name === 'project.json').bytes()));
+  if (m.app !== 'drizzle' || !Array.isArray(m.tape)) throw Error('not a Drizzle project'); if (m.format > 1) throw Error('made by a newer Drizzle. Update this one first');
+  for (const [t, at] of m.tape.entries()) if (at.length && !all.some((x) => x.name === `tape/${t + 1}.pcm`)) throw Error('part of the tape is missing'); return { m, get };
+}
+async function openProject({ m, get }) {
+  const say = (s) => { $('#inote').textContent = s; }; await halt(); [...held.keys()].forEach(release); run(false);
+  for (let t = 0; t < NT; t++) { say(`Opening the tape, track ${t + 1} of ${NT}…`); const at = m.tape[t] || [], d = at.length ? await get(`tape/${t + 1}.pcm`) : null; send({ k: 'write', t, first: true }); for (const [i, c] of at.entries()) { const x = d.slice(i * SR, (i + 1) * SR); if (x.length === SR && c < SECS) send({ k: 'write', t, c, d: x }, [x.buffer]); if (i % 20 === 0) await rest(); } send({ k: 'write', t, last: true }); }
+  const have = new Set(lib.map((p) => p.sid || p.name + p.eng)), nw = []; for (const [n, p] of (m.lib || []).entries()) { if (have.has(p.sid || p.name + p.eng)) continue; if (p.sid) { const d = await get(`sounds/${p.sid}.pcm`); if (!d) continue; await putSound(p.sid, Float32Array.from(d, (v) => v / 32768)); } nw.push(p); if (n % 6 === 0) { say(`Opening the sounds, ${n + 1} of ${m.lib.length}…`); await rest(); } }
+  lib = [...nw, ...lib]; put('kv', 'lib', lib); const f32 = async (n) => { const d = await get(n); return d && Float32Array.from(d, (v) => v / 32768); };
+  for (const k in S) if (k !== 'kit' && k !== 'smp' && m.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...m.state.sq } : m.state[k]; ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); if (!ENG[S.eng]) S.eng = 0;
+  const kd = m.kit && await f32('kit.pcm'), sd = m.smp && await f32('sample.pcm'), k0 = defaultKit(); S.kit = kd ? { d: kd, slots: m.kit.slots } : null; S.smp = sd ? { d: sd } : null; put('kv', 'kit', S.kit); put('kv', 'smp', S.smp); loadAudio(true, kd || k0.d, S.kit ? S.kit.slots : k0.slots); loadAudio(false, sd || defaultSample());
+  fxed = -1; page = 'sound'; send({ k: 'seek', p: 0 }); sync(); seqSend(); ui(); stale(); say('Project opened.'); toast('Project opened');
+}
+
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 e
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 i
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

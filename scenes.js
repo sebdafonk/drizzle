@@ -27,8 +27,7 @@ self.Scenes = (() => {
       const board = (x) => 106 - (x + 88) * .87, sway = v[2] * 9;
       for (let i = 0; i < 7; i++) if (v[2] > .02) { const y = H * (.12 + i * .13), o = (t * (50 + 60 * v[2]) + i * 170) % (W + 240) - 120; g.globalAlpha = v[2]; line(range(13, (j) => [o + j * 9, y + sin(j * .6 + t * 3 + i) * 5]), DIM, 3); g.globalAlpha = 1; }
       for (let i = 0; i < N; i++) { const q = .06 + .86 * i / (N - 1), top = bez(neck, q), x = top[0], y1 = board(x), h = [...hits].reverse().find((z) => ((z.n % N) + N) % N === i), a = h ? age(h) : 9, K = h ? exp(-a * (4.2 - 3.6 * v[3])) : 0, am = K * 9 * (1.2 - .5 * v[0]) + sway * .25 * sin(t * 2 + i * .5) * .5;
-        const on = K > .04; line(range(17, (j) => { const f = j / 16; return P([x + sin(f * PI) * am * (on ? cos(t * (34 + 30 * v[0])) : 1), top[1] + (y1 - top[1]) * f]); }), on ? INK : hue(i / 4), on ? 4 : 2);
-        if (on) for (let k = 0; k < 6; k++) { const d = a * (50 + 60 * rnd(k + i)), an = rnd(k * 3 + i) * TAU, m = (top[1] + y1) / 2; g.globalAlpha = K; const [sx, sy] = P([x + cos(an) * d, m + sin(an) * d * .8]); dot(sx, sy, 2 + 2.5 * rnd(k + 9), k % 2 ? INK : PIN); g.globalAlpha = 1; } }
+        const on = K > .04; line(range(17, (j) => { const f = j / 16; return P([x + sin(f * PI) * am * (on ? cos(t * (34 + 30 * v[0])) : 1), top[1] + (y1 - top[1]) * f]); }), on ? INK : hue(i / 4), on ? 4 : 2); }
       area([[-96, 114], [-76, 114], [112, -62], [110, -86], [98, -78], [-94, 92]].map(P), DK); line([[-96, 114], [-76, 114], [112, -62], [110, -86], [98, -78], [-94, 92]].map(P), LIL, 3, true);
       line(curve(neck).map(P), DK, 15 * u); line(curve(neck.map(([x, y]) => [x, y - 6])).map(P), LIL, 3.5); line(curve(neck.map(([x, y]) => [x, y + 5])).map(P), LIL, 3.5);
       line([P([-102, -104]), P([-94, 100])], DK, 15 * u); line([P([-107, -104]), P([-99, 100])], LIL, 3.5); line([P([-97, -104]), P([-89, 100])], LIL, 3.5);
@@ -41,11 +40,19 @@ self.Scenes = (() => {
         const s = 7 + 5 * rnd(i) + v[2] * 5, f = sin(t * (7 + rnd(i) * 4) + i) * (.35 + lv * 1.3) * s; g.strokeStyle = i < K * 6 ? INK : hue(i); g.lineWidth = 1.2; g.beginPath(); g.moveTo(x - s * 1.5, y - f); g.quadraticCurveTo(x - s * .5, y - s * .5, x, y); g.quadraticCurveTo(x + s * .5, y - s * .5, x + s * 1.5, y - f); g.stroke();
       }
     },
-    function moons() { // FM: a moon whose path is bent by a second one
-      const cx = W / 2, cy = H / 2, q = [.5, 1, 1.5, 2, 3, 3.5, 4, 5, 6, 7, 9, 11][floor(v[0] * 11.99)], R = H * .33, K = kick(2 + 4 * (1 - v[3])), D = H * .14 * v[1] * (.6 + K * .8 + lv);
-      const P = (a) => { const r = R + D * sin(a * q + v[2] * 2 * sin(a * q * 2)); return [cx + cos(a) * r * 1.9, cy + sin(a) * r]; }, turns = q % 1 ? 2 : 1;
-      line(range(361, (i) => P(i / 360 * TAU * turns)), LIL, 2.5); const mr = H * .13 + K * 5; oval(cx, cy, mr, mr, SAF, 4); g.save(); g.beginPath(); g.arc(cx, cy, mr, 0, TAU); g.clip(); for (let i = 0; i < 6; i++) oval(cx + mr * (.32 + i * .17), cy - mr * .12, mr, mr, i ? hue(i + 2) : SAF, 2); g.restore(); for (let i = 1; i < 4; i++) { g.globalAlpha = .5 - i * .12; line(range(181, (j) => { const [px, py] = P(j / 180 * TAU * turns); return [cx + (px - cx) * (1 - i * .09), cy + (py - cy) * (1 - i * .09)]; }), hue(i), 2); } g.globalAlpha = 1;
-      const a = t * .8, [x, y] = P(a), b = a * q; dot(x, y, 11, INK); dot(x + cos(b) * 23, y + sin(b) * 23, 4.5, PIN); for (let i = 0; i < 24; i++) dot(rnd(i) * W, rnd(i + 50) * H, 1.2, MID);
+    function radio() { // FM: an old radio. Ratio tunes the needle, depth sends wider waves from the aerial, feedback adds static, bite makes the pulse longer
+      const u = H / 262, K = kick(1.4 + 4 * (1 - v[3])), P = min(1, K + lv), shake = P * 2.2 * sin(t * 37), X = (x) => W / 2 + (x - 14) * u * 1.12, Y = (y) => (y + shake) * u, box = (x, y, w, h, r, c, lw = 1.6) => { g.fillStyle = c; g.beginPath(); g.roundRect(X(x), Y(y), w * u * 1.12, h * u, r * u); ink(lw); };
+      const tx = X(150), ty = Y(26), rings = 7; for (let i = 0; i < rings; i++) { const q = (t * .45 + i / rings) % 1, R = (12 + q * 150) * u + sin(q * 22 - t * 6) * 9 * v[1] * u; g.globalAlpha = (1 - q) * (.25 + .75 * P); g.strokeStyle = hue(i); g.lineWidth = 1.4; for (const [a0, a1] of [[-.75, .75], [PI - .75, PI + .75]]) { g.beginPath(); g.arc(tx, ty, R, a0, a1); g.stroke(); } } g.globalAlpha = 1;
+      line([[X(104), Y(92)], [tx, ty]], LE, 4); for (const q of [.34, .66]) { const x = 104 + 46 * q, y = 92 - 66 * q; line([[X(x) - 4, Y(y) - 2], [X(x) + 4, Y(y) + 2]], LE, 2); } dot(tx, ty, (4.5 + P * 2.5) * u, P > .1 ? INK : AP);
+      g.strokeStyle = LE; g.lineWidth = 1.6; g.beginPath(); g.moveTo(X(-84), Y(92)); g.bezierCurveTo(X(-80), Y(62), X(56), Y(62), X(60), Y(92)); g.stroke(); // handle
+      for (const x of [-104, 96]) area([[X(x), Y(234)], [X(x + 22), Y(234)], [X(x + 17), Y(247)], [X(x + 5), Y(247)]], AP);
+      box(-134, 92, 268, 143, 24, AP, 2); box(-124, 101, 248, 125, 17, DU, 1.1);
+      const sx = -62, sy = 163; for (let i = 0; i < 6; i++) { const r = (50 - i * 8.4) * (1 + P * .07 * sin(t * 30 - i)); oval(X(sx), Y(sy), r * u * 1.12, r * u * 1.12, i ? hue(i) : LE, i ? 2 : 4); } dot(X(sx), Y(sy), 5 * u, INK);
+      for (let i = 0; i < 26 * v[2]; i++) { const a = rnd(i + floor(t * 16)) * TAU, r = rnd(i * 3 + floor(t * 16)) * 48; dot(X(sx + cos(a) * r), Y(sy + sin(a) * r), 1.6, INK); }
+      box(8, 112, 106, 50, 8, LE, 1.5); const n = 22; for (let i = 0; i <= n; i++) { const x = 16 + i / n * 90, big = i % 5 === 0; line([[X(x), Y(119)], [X(x), Y(big ? 132 : 126)]], big ? AQ : DU, 2); } line(range(46, (i) => { const q = i / 45; return [X(16 + q * 90), Y(146 + sin(q * (10 + 26 * v[0]) + sin(q * 9 + t * 3) * 5 * v[1] - t * 7) * (1.5 + 6 * P))]; }), AZ, 2);
+      const nx = 18 + v[0] * 86 + sin(t * 9) * P * 1.2; line([[X(nx), Y(115)], [X(nx), Y(159)]], AP, 4); dot(X(nx), Y(115), 3.6 * u, AP);
+      for (const [x, q, c] of [[36, v[0], AQ], [86, v[1], AZ]]) { dot(X(x), Y(195), 18 * u, c); oval(X(x), Y(195), 11 * u, 11 * u, c, 2); const a = -PI * 1.25 + q * PI * 1.5; line([[X(x) + cos(a) * 5 * u, Y(195) + sin(a) * 5 * u], [X(x) + cos(a) * 16 * u, Y(195) + sin(a) * 16 * u]], INK, 4); }
+      drop(X(61), Y(199), 5 * u, P > .1 ? INK : LE);
     },
     function wave() { // Waves: one big breaker, its foam flies on each note; the ripple in front has the shape of the sound
       const u = H / 262, K = kick(2.6), A = min(1, K * .8 + lv * .6), wd = .85 + .75 * v[1], bob = sin(t * 1.1) * 4, cx = W * .46 + sin(t * .5) * 24 * v[3], P = ([x, y]) => [cx + x * u * wd, y * u], cl = v[0] * 26 + A * 12;
@@ -99,6 +106,7 @@ self.Scenes = (() => {
       const M = 2 + floor(v[3] * 7); for (let r = 0; r < M; r++) { const y = H * (.5 + .44 * (r + .5) / M), o = t * (9 + r * 4) * (r % 2 ? 1 : -1); g.globalAlpha = .75; line(range(61, (i) => [i / 60 * W, y + sin(i * .21 + o * .06 + r) * (5 + 7 * v[3]) + sin(i * .5 - o * .04) * 3 * (1 + lv * 2)]), hue(r + 1), 2); g.globalAlpha = 1; }
     }];
 
+  let far = 0, roadT = 0; // how far the car has gone
   const effects = [
     function lanterns() { // Echo: each note sends paper lanterns down a river, the copies grow fainter
       const Y = H * .7, gap = .3 + v[0] * .8, fb = .25 + v[2] * .65, sp = W * (.12 + v[1] * .16), L = hits.slice(-5); if (!L.length) L.push({ t: t - (t * .6 % 4) - .3, n: 60 });
@@ -106,11 +114,15 @@ self.Scenes = (() => {
       for (const h of L) for (let j = 5; j >= 0; j--) { const a = age(h) - j * gap; if (a < 0) continue; const x = W * .06 + a * sp, y = Y - 17 + sin(t * 2 + j + h.n) * 4 - (h.n % 6) * H * .062, al = fb ** j * min(1, a * 5) * max(0, 1 - a / 5); if (al < .03 || x > W + 30) continue;
         g.globalAlpha = al; const s = 1 - j * .07; area([[x - 15 * s, y + 13], [x - 18 * s, y - 15 * s], [x + 18 * s, y - 15 * s], [x + 15 * s, y + 13]], j ? hue(j + 2) : SAF); line([[x - 21 * s, y + 14], [x + 21 * s, y + 14]], INK, 3); drop(x, y + 2, 5 * s, LE); g.globalAlpha = al * .3; area([[x - 15 * s, y + 20], [x + 15 * s, y + 20], [x + 9 * s, y + 48], [x - 9 * s, y + 48]], j ? LIL : SAF); g.globalAlpha = 1; }
     },
-    function cave() { // Spring: a cave, drops fall from the stalactites and ring in the pool
-      const n = 7 + floor(v[1] * 9), P = H * .82, L = (i) => H * (.12 + .3 * rnd(i + 5)) * (.7 + .5 * v[0]), X = (i) => (i + .5) * W / n, life = 1.2 + 2.6 * (1 - v[2]);
-      area([[0, 0], ...range(n, (i) => [[X(i) - W / n * .42, H * .05], [X(i), L(i)], [X(i) + W / n * .42, H * .05]]).flat(), [W, 0]], MID); for (let i = 0; i < n; i++) for (let k = 1; k < 4; k++) line([[X(i) - W / n * .42 * (1 - k * .26), H * .05], [X(i), L(i) * (1 - k * .16)], [X(i) + W / n * .42 * (1 - k * .26), H * .05]], hue(i + k), 2); line([[0, P], [W, P]], PIN, 2.5);
-      const D = hits.map((h) => ({ i: h.n * 5 % n, a: age(h), c: SAF })); for (let i = 0; i < 3; i++) { const c = floor(t / 2.3 + i / 3); D.push({ i: floor(rnd(c * 7 + i) * n), a: (t / 2.3 + i / 3 - c) * 2.3, c: INK }); }
-      for (const d of D) { const x = X(d.i), y0 = L(d.i) + 6, f = .45, q = d.a / f; if (q < 1) drop(x, y0 + (P - y0) * q * q, 6, d.c); else for (let r = 0; r < 3; r++) { const a = (d.a - f - r * .2) / life; if (a > 0 && a < 1) { g.globalAlpha = (1 - a) * (.4 + .6 * v[3]); oval(x, P + 6, 10 + a * W * .19, 2 + a * H * .09, d.c === SAF ? hue(d.i + r) : MID, 3); } } g.globalAlpha = 1; }
+    function springs() { // Spring: weights on coil springs, each note pulls one. Turns sets the coils, damp how soon they settle, tone their width, level how far they go
+      const u = H / 262, N = 5, turns = 5 + floor(v[1] * 11), top = 22 * u, wd = (11 + 11 * v[0]) * u; for (let i = 0; i < 22; i++) line([[W * .06 + i * W * .04, top], [W * .06 + i * W * .04 + 11, top - 11]], MID, 2); line([[W * .06, top], [W * .94, top]], LE, 4);
+      for (let i = 0; i < N; i++) { const x = W * (.14 + .18 * i), c = hue([0, 2, 3, 4, 1][i]); let pull = sin(t * 1.3 + i * 1.7) * 3 * u, swing = 0, glow = 0;
+        for (const h of hits) if (((h.n % N) + N) % N === i) { const a = age(h), e = exp(-a * (.7 + 3.6 * v[2])); pull += sin(a * (9.5 + i)) * e * (20 + 42 * v[3]) * u; swing += sin(a * 5.2) * e * 9 * u; glow = max(glow, e); }
+        pull += lv * sin(t * 21 + i) * 2.5 * u; const len = max(48 * u, (92 + (i % 2) * 24) * u + pull), M = turns * 14, end = top + 12 * u + len, at = (q) => x + swing * q * q;
+        const coil = (front) => { g.strokeStyle = glow > .12 ? INK : c; g.globalAlpha = front ? 1 : .42; g.lineWidth = front ? 1.7 : 1.1; for (let k = 0; k < turns; k++) { g.beginPath(); for (let j = 0; j <= 14; j++) { const f = (j / 14 + (front ? 0 : 1)) * PI, q = (k * TAU + f) / (turns * TAU), px = at(q) + cos(f) * wd, py = top + 12 * u + q * len; j ? g.lineTo(px, py) : g.moveTo(px, py); } g.stroke(); } g.globalAlpha = 1; };
+        line([[x, top], [x, top + 6 * u], [x + wd, top + 12 * u]], c, 2); coil(false); coil(true); const bx = at(1.05), by = end + 9 * u, r = (13 + (i % 3) * 3) * u; line([[at(1) + wd, end], [bx, by - 4 * u], [bx, by + 3 * u]], c, 2); drop(bx, by + r * 1.7 + 3 * u, r, glow > .12 ? INK : c); g.globalAlpha = .6; oval(bx - r * .15, by + r * 1.85 + 3 * u, r * .5, r * .5, c, 2); g.globalAlpha = 1;
+        if (glow > .06) for (const d of [-1, 1]) for (let j = 1; j < 3; j++) { g.globalAlpha = glow; line([[bx + d * (r + 7 * j * u), by + r * .9], [bx + d * (r + 7 * j * u), by + r * 2.4]], c, 2); g.globalAlpha = 1; } }
+      const F = H - 9 * u; line([[W * .06, F], [W * .94, F]], MID, 2);
     },
     function meadow() { // Grid: rows of grass, every note is a gust that crosses the field
       const nx = 10 + floor(v[0] * 22), ny = 3 + floor(v[1] * 6);
@@ -118,18 +130,37 @@ self.Scenes = (() => {
         for (const q of hits) { const a = age(q), hx = (q.n * 7 % 24) / 24 * W, d = Math.hypot(x - hx, (y - H * .6) * 1.6), w = exp(-(((d - a * W * .42) / 46) ** 2)) * exp(-a * (2.2 - 1.8 * v[2])); b += (x > hx ? 1 : -1) * w * (.4 + v[3]); lit = max(lit, w); }
         g.strokeStyle = lit > .3 ? INK : hue(r + i / 9); g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x, y - h * .6, x + h * b * 1.1, y - h * (1 - abs(b) * .35)); g.stroke(); if ((i * 5 + r * 3) % 11 === 0) dot(x + h * b * 1.1, y - h * (1 - abs(b) * .35), 4, lit > .3 ? INK : SAF); }
     },
-    function storm() { // Drive: a thundercloud, louder means more lightning
-      const cy = H * (.36 - .14 * v[0]), K = kick(5), P = min(1, K + lv * (1 + v[3])), sl = 9 + v[2] * 14;
-      for (let i = 0; i < 46; i++) { const a = (t * (1.1 + rnd(i)) + rnd(i + 9)) % 1, x = rnd(i + 30) * W * 1.1, y = cy + a * (H - cy); line([[x, y], [x - sl * .6, y + sl]], DIM, 2); }
-      const N = P > .12 ? 1 + floor(P * (1 + v[3] * 4)) : 0, s = floor(t * 11); for (let b = 0; b < N; b++) { let x = W * (.2 + .6 * rnd(s + b * 13)), y = cy + 20; const p = [[x, y]]; for (let i = 0; y < H * .97 && i < 14; i++) { x += (rnd(s * 3 + i + b * 41) - .5) * (30 + 60 * v[1]); y += H * .09; p.push([x, y]); if (rnd(i + s + b) < v[1] * .6) line([[x, y], [x + (rnd(i + b) - .5) * 90, y + 28]], LIL, 2); } line(p, b ? hue(b + 1) : SAF, 5 - min(3, b)); }
-      puff(range(11, (i) => [W / 2 + (i - 5) * W * .066, cy + sin(i * 1.9 + t * .6) * 7 - (i % 2) * 15, H * (.1 + .045 * rnd(i)) * (1 + P * .1), P > .5 && i % 3 === s % 3 ? INK : hue(4 + (i % 3))]));
+    function road() { // Drive: a little car on a wet hill road. Drive sets its speed, cutoff the reach of its lights, resonance the bumps, shape the slant of the rain
+      const u = H / 262, K = kick(3.4), sp = 60 + 330 * v[3] + 160 * lv, dt = max(0, min(.1, t - roadT)); roadT = t; far += dt * sp;
+      const amp = (6 + 20 * v[1]) * u, G = (x) => H * .8 + sin((x + far) * .011) * amp + sin((x + far) * .027 + 1) * amp * .4, hill = (y, h, k, m) => range(61, (i) => { const x = i / 60 * W, q = x + far * m; return [x, y - (sin(q * k) * .6 + sin(q * k * 2.3 + 2) * .4) * h]; });
+      oval(W * .82, H * .2, 19 * u, 19 * u, LE, 2); for (const [y, h, k, m, c] of [[.5, 34, .009, .08, DU], [.6, 26, .013, .18, TE], [.69, 17, .019, .36, AZ]]) { const p = hill(H * y, h * u, k, m); area([[-4, H + 4], [-4, p[0][1]], ...p, [W + 4, p[60][1]], [W + 4, H + 4]], c); }
+      for (let i = 0; i < 6; i++) { const L = W + 160, x = ((i * L / 6 + rnd(i) * 60 - far * .62) % L + L) % L - 80, y = H * .74, h = (34 + 24 * rnd(i + 4)) * u; line([[x, y + 14 * u], [x, y - h * .3]], MID, 2); area([[x - 12 * u, y - h * .2], [x, y - h], [x + 12 * u, y - h * .2]], i % 2 ? AQ : TE); }
+      const top = range(81, (i) => [i / 80 * W, G(i / 80 * W)]); area([[-4, H + 4], [-4, top[0][1]], ...top, [W + 4, top[80][1]], [W + 4, H + 4]], LE); for (let x = -((far) % 62); x < W; x += 62) line([[x, G(x) + 17 * u], [x + 30, G(x + 30) + 17 * u]], MID, 4);
+      const cx = W * .4, tilt = Math.atan2(G(cx + 44 * u) - G(cx - 44 * u), 88 * u), hop = K * 11 * u + abs(sin(t * 19)) * (1 + 2.5 * v[1]) * u * .6; g.save(); g.translate(cx, G(cx) - hop); g.rotate(tilt - K * .07); g.scale(u * 1.2, u * 1.2);
+      const reach = 70 + 210 * v[0] + 60 * K; for (let i = 0; i < 6; i++) { g.globalAlpha = (i === 0 || i === 5 ? .95 : .4) * (.6 + .4 * max(K, lv)); line([[67, -25], [67 + reach, -25 + (i - 1.6) * reach * .085]], i === 0 || i === 5 ? INK : LE, 2); } g.globalAlpha = 1;
+      const body = (c, f) => { g.fillStyle = c; g.beginPath(); f(); g.closePath(); ink(1.6); };
+      body(AP, () => { g.moveTo(-64, -13); g.quadraticCurveTo(-69, -34, -58, -39); g.lineTo(-50, -61); g.quadraticCurveTo(-47, -68, -38, -68); g.lineTo(11, -68); g.quadraticCurveTo(21, -68, 26, -59); g.lineTo(37, -39); g.quadraticCurveTo(66, -37, 68, -22); g.lineTo(67, -13); });
+      line([[-58, -39], [37, -39]], AP, 2); line([[-9, -39], [-9, -14]], AP, 2); line([[-3, -31], [5, -31]], INK, 2); body(INK, () => { g.moveTo(-50, -43); g.lineTo(-44, -60); g.lineTo(-13, -60); g.lineTo(-13, -43); }); body(INK, () => { g.moveTo(-6, -43); g.lineTo(-6, -60); g.lineTo(13, -60); g.lineTo(27, -43); });
+      oval(65, -26, 4, 5, INK, 2); line([[-65, -31], [-66, -23]], LE, 4); line([[-43, -73], [15, -73]], LE, 2); line([[-36, -68], [-36, -73]], LE, 2); line([[8, -68], [8, -73]], LE, 2); // roof rack with a folded umbrella
+      area([[-40, -76], [6, -81], [6, -74]], AZ); line([[6, -78], [21, -79], [24, -76], [22, -73]], AZ, 2); drop(-26, -24, 5.5, AQ);
+      for (const x of [-37, 41]) { g.save(); g.translate(x, -11); dot(0, 0, 14, LE); oval(0, 0, 8, 8, AQ, 2); g.rotate(far / (14 * u * 1.2)); for (let i = 0; i < 5; i++) { const q = i / 5 * TAU; line([[0, 0], [cos(q) * 8, sin(q) * 8]], AQ, 2); } g.restore(); }
+      for (let i = 0; i < 5; i++) { const q = (t * (1.3 + v[3]) + i / 5) % 1; g.globalAlpha = (1 - q) * (.35 + .65 * v[3]); oval(-72 - q * (34 + 50 * v[3]), -15 - q * 15, 3 + q * 9, 3 + q * 8, DU, 2); } g.globalAlpha = 1; g.restore();
+      for (const h of hits.slice(-4)) { const a = age(h); if (a < 1) for (let i = 0; i < 14; i++) { const w = i % 2 ? 48 : -44, vx = (rnd(i + h.n) - .75) * 260 * u, vy = -(70 + 150 * rnd(i * 2 + h.n)) * u; dot(cx + w * u + vx * a, G(cx) + vy * a + 330 * u * a * a, 3 * (1 - a) + .8, i % 3 ? AZ : INK); } } // water thrown up from the road
+      const sl = 4 + 24 * v[2] + 14 * v[3]; for (let i = 0; i < 42; i++) { const q = (t * (1.2 + rnd(i) * .8) + rnd(i + 9)) % 1, x = ((rnd(i + 30) * W * 1.3 - q * sl * 9) % (W * 1.2) + W * 1.2) % (W * 1.2), y = q * H; line([[x, y], [x - sl * .6, y + 11]], i % 5 ? DIM : MID, 2); }
     },
-    function wires() { // Phone: birds on a line, they hop and stutter
-      const n = 4 + floor(v[1] * 6), Yw = (w, x) => H * (.34 + w * .2) + sin(PI * x / W) * H * .09 + sin(t * 30 + x * .05) * lv * 5;
-      for (const x of [W * .04, W * .96]) { line([[x, H * .14], [x, H]], MID, 7); for (let w = 0; w < 3; w++) line([[x - 17, H * (.34 + w * .2)], [x + 17, H * (.34 + w * .2)]], MID, 5); } for (let w = 0; w < 3; w++) line(range(41, (i) => [W * (.04 + .92 * i / 40), Yw(w, i / 40 * W)]), DIM, 2.5);
-      const rep = 1 + floor(v[2] * 5); for (let w = 0; w < 3; w++) for (let i = 0; i < n; i++) { const id = w * n + i, x = W * (.12 + .76 * (i + .5 * rnd(id)) / n), h = [...hits].reverse().find((q) => q.n * 5 % (n * 3) === id); let up = 0; if (h) { const a = age(h) / .26; if (a < rep) up = sin((a % 1) * PI) * 30 * (1 - floor(a) / rep * .6); }
-        const y = Yw(w, x) - 11 - up, d = rnd(id + 4) > .5 ? 1 : -1, C = up > 1 ? INK : hue(id); g.fillStyle = C; g.beginPath(); g.ellipse(x, y, 12, 8.5, -.3 * d, 0, TAU); ink(); dot(x + d * 9, y - 8, 6, C); area([[x + d * 14, y - 10], [x + d * 21, y - 7], [x + d * 14, y - 5]], up > 1 ? INK : SAF); area([[x - d * 9, y], [x - d * 25, y + 6], [x - d * 10, y + 6]], C); dot(x + d * 10, y - 9, 1.5, '#0A0B0C');
-        if (up > 1) line([[x - 5, y - up * .1 + 20], [x + 5, y - up * .1 + 20]], MID, 2); }
+    function telephone() { // Phone: an old dial telephone. A note makes it ring: the handset hops once per repeat, the dial turns, cycles speeds up the bell
+      const u = H / 262, rep = 1 + floor(v[2] * 5), h = hits[hits.length - 1], a = h ? age(h) : 9, beat = .3 - .14 * v[1], n = floor(a / beat), ring = n < rep ? 1 - n / rep * .6 : 0, hop = ring ? sin((a / beat % 1) * PI) * 26 * ring : 0, P = max(ring, min(1, lv * 1.3)), jit = ring * sin(t * 70) * 1.8;
+      const X = (x) => W / 2 + (x + jit) * u * 1.12, Y = (y) => y * u, path = (c, w, f) => { g.fillStyle = c; g.beginPath(); f(); g.closePath(); ink(w); }, to = (x, y) => g.lineTo(X(x), Y(y)), q = (x1, y1, x, y) => g.quadraticCurveTo(X(x1), Y(y1), X(x), Y(y)), c3 = (x1, y1, x2, y2, x, y) => g.bezierCurveTo(X(x1), Y(y1), X(x2), Y(y2), X(x), Y(y));
+      line([[W * .08, Y(240)], [W * .92, Y(240)]], MID, 2);
+      for (const d of [-1, 1]) for (let i = 0; i < 5; i++) { const z = (t * 1.5 + i / 5) % 1; g.globalAlpha = (1 - z) * P * (.35 + .65 * v[3]); g.strokeStyle = hue(i + 1); g.lineWidth = 1.5; g.beginPath(); g.arc(X(d * 92), Y(74), (24 + z * 92) * u, d > 0 ? -.62 : PI - .62, d > 0 ? .62 : PI + .62); g.stroke(); } g.globalAlpha = 1; // the bell
+      line(range(120, (i) => { const f = i / 119, r = 5.5, w = f * TAU * 17; return [X(-104 - sin(f * PI) * 46 + cos(w) * r), Y(94 - hop * (1 - f) + f * 128 + sin(w) * r)]; }), VI, 2); // curly cord
+      path(AP, 2, () => { g.moveTo(X(-52), Y(94)); q(0, 84, 52, 94); c3(66, 128, 84, 164, 108, 208); q(114, 224, 98, 226); to(-98, 226); q(-114, 224, -108, 208); c3(-84, 164, -66, 128, -52, 94); });
+      line([[X(-96), Y(212)], [X(96), Y(212)]], AP, 2); for (const x of [-84, 66]) path(LE, 1.4, () => { g.moveTo(X(x), Y(226)); to(x + 18, 226); to(x + 14, 238); to(x + 4, 238); });
+      for (const x of [-46, 46]) path(LE, 1.6, () => { g.moveTo(X(x - 11), Y(94)); to(x - 15, 74); to(x - 7, 74); to(x - 4, 84); to(x + 4, 84); to(x + 7, 74); to(x + 15, 74); to(x + 11, 94); }); // cradle
+      const yy = -hop, tl = ring * sin(a / beat * PI) * .09 * (n % 2 ? -1 : 1); g.save(); g.translate(X(0), Y(58 + yy)); g.rotate(tl); g.translate(-X(0), -Y(58 + yy)); path(ring > .05 ? INK : AQ, 2, () => { g.moveTo(X(-106), Y(82 + yy)); c3(-112, 48 + yy, -92, 34 + yy, -62, 38 + yy); q(0, 26 + yy, 62, 38 + yy); c3(92, 34 + yy, 112, 48 + yy, 106, 82 + yy); q(84, 92 + yy, 62, 82 + yy); q(64, 60 + yy, 48, 56 + yy); q(0, 47 + yy, -48, 56 + yy); q(-64, 60 + yy, -62, 82 + yy); q(-84, 92 + yy, -106, 82 + yy); }); line(range(17, (i) => [X(-104 + i * 2.6), Y(75 + yy + sin(i / 16 * PI) * 7)]), AQ, 2); line(range(17, (i) => [X(62 + i * 2.6), Y(75 + yy + sin(i / 16 * PI) * 7)]), AQ, 2); g.restore();
+      const cy = 158, R = 45, spin = (h ? exp(-a * 2.6) * (1.2 + 2.6 * ((h.n % 10) / 10)) : 0) + v[0] * 1.1, ov = (r, c, w) => oval(X(0), Y(cy), r * u * 1.12, r * u * 1.12, c, w); // the dial, still turning back after each note
+      ov(R + 6, LE, 4); ov(R, AZ, 2); for (let i = 0; i < 10; i++) { const an = -PI * .28 - i * PI * .165 + spin, on = h && ring && h.n % 10 === i; dot(X(cos(an) * 33), Y(cy) + sin(an) * 33 * u * 1.12, 7.2 * u, on ? INK : hue(i)); }
+      ov(18, LE, 2); drop(X(0), Y(cy + 3), 8 * u, P > .1 ? INK : AQ); line([[X(40), Y(cy + 27)], [X(27), Y(cy + 19)]], LE, 4);
     },
     function breaker() { // Impact: a wave breaks on a rock
       const K = kick(3.2), P = min(1, K + lv), rx = W * (.5 + .28 * v[0]), Y = H * .72, sw = (x) => Y + sin(x / W * 9 - t * 1.7) * H * .035 - exp(-(((x - rx + 92) / 66) ** 2)) * H * (.08 + .34 * P * (.4 + .6 * v[1]));

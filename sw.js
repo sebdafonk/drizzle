@@ -1,5 +1,5 @@
 // Keeps Drizzle working offline. Online, the newest files always win.
-const C = 'drizzle-2', F = ['./', 'index.html', 'app.css', 'app.js', 'scenes.js', 'backup.js', 'worklet.js', 'dsp.js', 'manifest.webmanifest', 'icon.png'];
+const C = 'drizzle-3', F = ['./', 'index.html', 'app.css', 'app.js', 'scenes.js', 'pack.js', 'backup.js', 'worklet.js', 'dsp.js', 'manifest.webmanifest', 'icon.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(F)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
