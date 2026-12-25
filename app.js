@@ -338,11 +338,19 @@ const edit = (k) => () => { send({ k, t: S.arm, a: Math.floor(S.loop.a), b: Math
 $('#paste').onclick = () => { send({ k: 'paste', t: S.arm }); toast(`Pasted on track ${S.arm + 1}`); }; $('#rev').onclick = () => { rev = !rev; send({ k: 'rev', on: rev }); $('#rev').setAttribute('aria-pressed', rev); };
 $('#speed').oninput = (e) => { let v = +e.target.value; if (Math.abs(v - 100) < 4) v = 100; S.speed = v / 100; send({ k: 'speed', v: S.speed }); ui(); };
 $('#zoom').onclick = () => { view.n = view.n < SR * 120 ? SR * 120 : view.n < SR * SECS ? SR * SECS : SR * 30; view.a = 0; ui(); };
-{ const c = $('#lc'); let x0 = 0, a0 = 0, drag = false; const P = (e) => { const r = c.getBoundingClientRect(); return Math.max(0, Math.min(SR * SECS - 1, view.a + (e.clientX - r.left) / r.width * view.n)); };
-  const beat = (p) => { const b = SR * 60 / S.bpm; return S.click ? Math.round(p / b) * b : p; };
-  c.onpointerdown = (e) => { c.setPointerCapture(e.pointerId); x0 = e.clientX; a0 = P(e); drag = false; };
-  c.onpointermove = (e) => { if (!c.hasPointerCapture(e.pointerId)) return; if (Math.abs(e.clientX - x0) > 10) drag = true; if (drag) { const a = beat(Math.min(a0, P(e))), b = beat(Math.max(a0, P(e))); S.loop.a = Math.floor(a); S.loop.b = Math.floor(Math.max(b, a + 4410)); dirty = true; } };
-  c.onpointerup = (e) => { if (drag) loopSend(); else { send({ k: 'seek', p: P(e) }); const r = c.getBoundingClientRect(), t = Math.floor((e.clientY - r.top) / r.height * NT); if (t !== S.arm && t >= 0 && t < NT && !recording) { S.arm = t; send({ k: 'arm', t }); ui(); } } }; }
+// bars start at 0:00 and follow the tempo, four beats each, like the click. A position close to a bar line sticks to it
+const barLen = () => SR * 240 / S.bpm; let ghost = null; // ghost: where the cursor is being dragged, before it is let go
+{ const c = $('#lc'); let x0 = 0, a0 = 0, drag = false, grab = false; const P = (e) => { const r = c.getBoundingClientRect(); return Math.max(0, Math.min(SR * SECS - 1, view.a + (e.clientX - r.left) / r.width * view.n)); };
+  const near = (p) => { const b = barLen(), q = Math.round(p / b) * b; return q < SR * SECS && Math.abs(q - p) <= 24 * view.n / c.getBoundingClientRect().width ? q : p; };
+  const start = (p) => { const q = near(p); return q === p ? p : q && Math.floor(q) + 1; }; // one sample past the line, so the sequencers and the click see the new bar
+  const edge = (p) => { const b = SR * 60 / S.bpm; return S.click ? Math.round(p / b) * b : near(p); };
+  c.onpointerdown = (e) => { c.setPointerCapture(e.pointerId); x0 = e.clientX; a0 = P(e); drag = false; const r = c.getBoundingClientRect();
+    grab = !recording && e.clientY - r.top < Math.max(44, r.height / NT) && Math.abs(x0 - r.left - (pos - view.a) / view.n * r.width) < 26; };
+  c.onpointermove = (e) => { if (!c.hasPointerCapture(e.pointerId)) return; if (Math.abs(e.clientX - x0) > 10) drag = true; if (!drag) return; dirty = true;
+    if (grab) { ghost = start(P(e)); return; }
+    const lo = Math.min(a0, P(e)), hi = Math.max(a0, P(e)); let a = edge(lo), b = edge(hi); if (a === b && !S.click) { a = lo; b = hi; } S.loop.a = Math.floor(a); S.loop.b = Math.floor(Math.max(b, a + 4410)); };
+  c.onpointercancel = () => { ghost = null; if (drag && !grab) loopSend(); drag = false; dirty = true; };
+  c.onpointerup = (e) => { if (drag && !grab) loopSend(); else { pos = start(P(e)); ghost = null; dirty = true; send({ k: 'seek', p: pos }); if (drag) return; const r = c.getBoundingClientRect(), t = Math.floor((e.clientY - r.top) / r.height * NT); if (t !== S.arm && t >= 0 && t < NT && !recording) { S.arm = t; send({ k: 'arm', t }); ui(); } } }; }
 
 /* ---- drawing ---- */
 let dirty = true;
@@ -360,8 +368,13 @@ function lanes(c, a, n, full) {
       if (has && m > 3) { if (full) { const z = Math.max(2, m / 255 * (h - 6)); g.fillRect(x, y + (h - z) / 2, step - 1, z); } else g.fillRect(x, y, 1, h); } }
     if (recording && t === S.arm && pos > recFrom) { g.globalAlpha = .35; g.fillStyle = '#F0603C'; g.fillRect(X(recFrom), y, X(pos) - X(recFrom), h); } g.globalAlpha = 1;
   }
+  if (full) { // a dashed white line at every bar, or every few bars when they would touch
+    const k = Math.min(2, devicePixelRatio || 1), b = barLen(); let every = 1; while (b * every / n * W < 14 * k) every *= 2;
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = k; g.setLineDash([5 * k, 5 * k]); g.beginPath();
+    for (let i = Math.ceil(a / b / every) * every; i * b <= a + n; i += every) { const x = Math.round(X(i * b)) + (k === 1 ? .5 : 0); g.moveTo(x, 0); g.lineTo(x, H); } g.stroke(); g.setLineDash([]); }
   if (full) { g.strokeStyle = S.loop.on ? '#FFFFFF' : '#6C7478'; g.lineWidth = S.loop.on ? 5 : 3; g.setLineDash([12, 8]); g.beginPath(); g.roundRect(X(S.loop.a), 2, X(S.loop.b) - X(S.loop.a), H - 4, 14); g.stroke(); g.setLineDash([]); }
-  g.fillStyle = '#E9F2EC'; g.fillRect(X(pos) - 2, 0, full ? 5 : 4, H);
+  g.fillStyle = '#E9F2EC'; const at = X(full && ghost !== null ? ghost : pos); g.fillRect(at - 2, 0, full ? 5 : 4, H);
+  if (full) { const k = Math.min(2, devicePixelRatio || 1); g.beginPath(); g.roundRect(at - 9 * k, 0, 18 * k, 14 * k, [0, 0, 9 * k, 9 * k]); g.fill(); } // the grip to drag the cursor
 }
 const still = matchMedia('(prefers-reduced-motion: reduce)'), hit = (n) => { hits.push({ n, t: performance.now() / 1000 }); dirty = true; }; let hits = [], lvl = 0, lastDraw = 0;
 function frame() {
@@ -374,7 +387,7 @@ function frame() {
     if (!calm) { dirty = true; if (now - lastDraw < 31) return; } // 30 pictures a second is enough, and kind to older iPads
     lastDraw = now; hits = hits.filter((h) => now / 1000 - h.t < 7).slice(-14); let m = 0; for (const x of wv) m = Math.max(m, Math.abs(x)); lvl += (Math.min(1, m * 1.6) - lvl) * (m * 1.6 > lvl ? .6 : .12);
     Scenes.draw(c.getContext('2d'), c.width / k, c.height / k, k, { t: now / 1000, lv: calm ? 0 : lvl, hits, eng: S.eng, fx: fxed, v: fxed >= 0 ? S.FX[fxed] : S.P[S.eng], pk: smpPk, len: smpLen, rate: (n) => 2 ** ((n - 60) / 12 + (S.P[6][0] - .5) * 2) });
-  } else if (v === 'tape' && $('#lc').width) { if (view.n < SR * SECS && (pos > view.a + view.n || pos < view.a)) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
+  } else if (v === 'tape' && $('#lc').width) { if (ghost === null && view.n < SR * SECS && (pos > view.a + view.n || pos < view.a)) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
 }
 
 /* ---- import ---- */
@@ -498,7 +511,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 j
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 l
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

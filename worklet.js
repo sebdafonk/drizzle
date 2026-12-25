@@ -68,10 +68,10 @@ class Drizzle extends AudioWorkletProcessor {
       case 'bend': x.set_bend(m.v); break;
       case 'smp': { const n = Math.min(m.d.length, CH * 20); x.smp_len(m.drum, 0); new Float32Array(x.memory.buffer, x.smp_ptr(m.drum), n).set(m.d.subarray(0, n)); x.smp_len(m.drum, n);
         if (m.slots) m.slots.forEach((s, i) => x.drum_slot(i, Math.max(0, Math.min(n, s[0])), Math.max(0, Math.min(n, s[1])), s[2], s[3])); break; }
-      case 'play': this.play = m.on; if (!m.on) this.setRec(false); this.port.postMessage({ k: 'state', play: this.play, rec: this.rec }); break;
-      case 'rec': if (m.on) { this.rev = false; this.play = true; } this.setRec(m.on); break;
+      case 'play': if (m.on && !this.play) this.at = true; this.play = m.on; if (!m.on) this.setRec(false); this.port.postMessage({ k: 'state', play: this.play, rec: this.rec }); break;
+      case 'rec': if (m.on) { this.rev = false; if (!this.play) this.at = true; this.play = true; } this.setRec(m.on); break;
       case 'arm': this.setRec(false); this.arm = m.t; break;
-      case 'seek': this.setRec(false); this.pos = Math.max(0, Math.min(LEN - 1, m.p)); break;
+      case 'seek': this.setRec(false); this.pos = Math.max(0, Math.min(LEN - 1, m.p)); this.at = true; break;
       case 'speed': this.speed = m.v; break;
       case 'rev': if (m.on) this.setRec(false); this.rev = m.on; break;
       case 'loop': this.loop = m.on; this.in = m.a; this.out = Math.max(m.a + 2000, m.b); break;
@@ -181,7 +181,7 @@ class Drizzle extends AudioWorkletProcessor {
           else { const span = z - this.w; for (let q = 1; q <= span; q++) this.write(this.w + q, this.prev + (m - this.prev) * q / span); this.w = z; }
         }
         let n = p + this.sp;
-        if (this.click) { const b0 = Math.floor(p / beat), b1 = Math.floor(n / beat); if (b0 !== b1 || p === 0) { this.ck = 0; this.ckf = Math.max(b0, b1) % 4 === 0 ? 1760 : 1100; } }
+        if (this.click) { const b0 = Math.floor(p / beat), b1 = Math.floor(n / beat); if (b0 !== b1 || p === 0 || (this.at && p - b0 * beat < 1.5)) { this.ck = 0; this.ckf = Math.max(b0, b1) % 4 === 0 ? 1760 : 1100; } } this.at = false; // at: starting right on a beat clicks too
         if (this.loop) { if (this.sp > 0 && n >= this.out && p < this.out) { n = this.in; this.w = -1; } else if (this.sp < 0 && n < this.in && p >= this.in) n = this.out - 1; }
         if (n >= LEN - 1 || n < 0) { n = n < 0 ? 0 : LEN - 2; this.play = false; this.sp = 0; this.setRec(false); this.port.postMessage({ k: 'state', play: false, rec: false }); this.pos = n; break; }
         this.pos = n;

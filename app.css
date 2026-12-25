@@ -42,7 +42,7 @@ footer{height:clamp(120px,25vh,210px);display:flex;gap:8px;flex:none}.oct,.mus{d
 .w.out{background:#AEB6B0}.k.out{background:#8D9892}.w.co,.k.co{background:var(--lil)}.w.on,.k.on{background:var(--saf)}#keys .root::after{content:"";position:absolute;bottom:32px;width:9px;height:9px;border-radius:50%;background:#7A5FD0}#keys .k.root::after{bottom:10px;left:50%;margin-left:-4.5px;background:var(--lil)}
 .opt{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px}.opt.r{grid-template-columns:repeat(6,1fr)}.opt button{background:var(--hi);padding:6px}.opt [aria-pressed=true]{background:var(--lil);color:var(--lid)}dialog p{color:var(--mut);margin-bottom:12px}
 #keys{flex:1;position:relative;display:flex;gap:5px;touch-action:none}.w{flex:1;background:#FCFDFB;color:var(--ink);border-radius:8px 8px 20px 20px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:10px;font-size:14px;font-weight:600;pointer-events:auto}
-.k{position:absolute;top:0;width:4.6%;height:58%;transform:translateX(-50%);background:#2F5C54;border:4px solid var(--bg);border-top:0;border-radius:0 0 24px 24px}
+.k{position:absolute;top:0;width:4.6%;height:58%;transform:translateX(-50%);background:#16191A;border:4px solid var(--bg);border-top:0;border-radius:0 0 24px 24px}
 dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;padding:22px;width:min(560px,92vw);max-height:82vh}dialog::backdrop{background:#0009}dialog h2{font-size:24px;margin-bottom:14px}dialog label{display:flex;gap:14px;align-items:center;margin:14px 0}dialog label span{width:70px}.pl{display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:52vh;overflow:auto}.pl button{background:var(--hi);text-align:left;padding:8px 14px}.pl small{display:block;color:var(--mut);font-weight:500}.act{display:flex;gap:8px;margin-top:16px}.act button{flex:1;background:var(--hi)}.act .go{background:var(--saf);color:var(--on)}
 #toast{position:fixed;left:50%;top:66px;z-index:4;transform:translateX(-50%);background:var(--saf);color:var(--on);font-weight:600;padding:12px 20px;border-radius:20px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}#toast.on{opacity:1}
 #start{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;text-align:center;padding:24px;z-index:5}#start h2{font-size:72px;line-height:1}#start p{font-size:19px;margin:16px auto;max-width:440px;color:var(--mut)}#start button{background:var(--saf);color:var(--on);font-size:22px;border-radius:32px;padding:0 56px;min-height:64px}#start .small{font-size:14px}#start a{color:var(--ink)}
@@ -57,7 +57,7 @@ dialog{background:var(--pan);color:var(--ink);border:0;border-radius:24px;paddin
 #sname{font-weight:500}
 /* two rows of keys: arched naturals, sharps that hang between them like drops on a gutter */
 #keys{align-items:flex-end;gap:5px}#keys .w{height:61%;border-radius:26px 26px 9px 9px/20px 20px 9px 9px;position:relative}
-#keys .k{width:calc(100%/14 - 5px);height:36%;border:0;border-radius:9px 9px 50% 50%/9px 9px 62% 62%}
+#keys .k{width:calc(100%/14 - 5px);height:36%;border:0;border-radius:9px 9px 26px 26px/9px 9px 20px 20px}
 #keys .root::after{bottom:30px;left:50%;margin-left:-4.5px}#keys .k.root::after{bottom:auto;top:12px}
 @media(max-width:900px){#keys{gap:3px}#keys .k{width:calc(100%/14 - 3px)}}
 /* no parameter names on the dials; screen readers still get them from aria-label */
