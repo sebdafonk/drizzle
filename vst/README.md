@@ -1,0 +1,22 @@
+# Drizzle VST3
+
+Windows VST3 instrument with MIDI in, built from Drizzle's own audio core and drawings. GPL-3.0-only, like the rest (see `../LICENSE.txt`).
+
+It has the eight engines, seven effects and factory presets. Not in it yet: tape, sequencers, scales and chords, OP-1 import, own samples.
+
+## Build
+From Linux, with `g++-mingw-w64-x86-64-posix`, Python 3 and Node:
+
+```
+git clone --recurse-submodules https://github.com/DISTRHO/DPF dpf
+git -C dpf checkout 0d33000444d8a09268fc2c4c8360db81c732f293 && git -C dpf submodule update
+sh build-windows.sh
+```
+
+The result is `bin/Drizzle.vst3`. Copy that folder to `C:\Program Files\Common Files\VST3`.
+
+## Files
+- `tools/extract.py` turns `../source.txt` into `src/core`; `tools/data.js` takes engines, presets, built-in sounds and `../scenes.js` into `src/data.*`. The build runs both, so changes to the web app follow.
+- `src/engine.hpp`: MIDI, sample rate conversion, output. `src/Plugin.cpp`: parameters (only add new ones at the end, saved projects depend on the order). `src/UI.cpp`: window. `src/scenes.hpp`: runs the drawings.
+
+Includes quickjs-ng d1593db5c1a9da7dd94911eaddfb91006b26fe42 (MIT) and the Familjen Grotesk font (OFL, `data/FONT-LICENSE.txt`). Effect cores: Bombest-Audio/op1-fx, unmodified.
