@@ -1,0 +1,9 @@
+node_modules/
+pc/app/
+pc/dist/
+vst/dpf/
+vst/build/
+vst/bin/
+vst/src/core/
+vst/src/data.c
+vst/src/data.h

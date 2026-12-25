@@ -1,0 +1,2 @@
+{ "name": "drizzle", "productName": "Drizzle", "version": "1.0.0", "description": "Pocket music studio with an 8-track tape", "author": "Drizzle", "license": "GPL-3.0-only", "main": "src/main.js",
+  "scripts": { "prepare-app": "node tools/prepare.js", "start": "electron ." }, "devDependencies": { "electron": "45.8.2", "@electron/packager": "20.3.1" } }
