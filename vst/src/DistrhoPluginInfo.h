@@ -1,9 +1,9 @@
 #pragma once
-#define DISTRHO_PLUGIN_BRAND "Drizzle"
+#define DISTRHO_PLUGIN_BRAND "DAFONK"
 #define DISTRHO_PLUGIN_NAME "Drizzle"
 #define DISTRHO_PLUGIN_URI "https://github.com/sebdafonk/drizzle"
 #define DISTRHO_PLUGIN_CLAP_ID "io.github.sebdafonk.drizzle"
-#define DISTRHO_PLUGIN_BRAND_ID Drzl
+#define DISTRHO_PLUGIN_BRAND_ID Drzl // part of the plugin's identity: changing it would lose Drizzle in saved projects
 #define DISTRHO_PLUGIN_UNIQUE_ID DzSy
 #define DISTRHO_PLUGIN_HAS_UI 1
 #define DISTRHO_PLUGIN_IS_SYNTH 1

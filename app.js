@@ -130,12 +130,12 @@ function setVal(i, v) {
   if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
   paint(k); save();
 }
-// four toy-like knobs, one colour each: an eight-lobed cap whose raindrop points at the value on the ring
-const C = 2 * Math.PI * 35, KNOB = ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'];
-const CAP = Array.from({ length: 97 }, (_, i) => { const a = i / 96 * 2 * Math.PI, r = 25.5 + 2.6 * Math.cos(a * 8); return (i ? 'L' : 'M') + (38 + r * Math.sin(a)).toFixed(2) + ' ' + (38 - r * Math.cos(a)).toFixed(2); }).join('') + 'Z';
-const KNOBS = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="35" fill="none" stroke="#352F5C" stroke-width="2"/><circle class="arc" cx="38" cy="38" r="35" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(90 38 38)"/><g class="cap"><path d="${CAP}" fill="var(--c)"/><circle cx="38" cy="38" r="19" fill="none" stroke="#0A0B0C" stroke-opacity=".28" stroke-width="1.5"/><path d="M38 14.5C42 21 45 25 45 29a7 7 0 0 1-14 0C31 25 34 21 38 14.5Z" fill="#0A0B0C"/></g></svg><div><b></b><span></span></div></div>`).join(''); $('#dials').innerHTML = KNOBS;
+// four knobs of the metal front (skin/hw_knob.png), one colour each: eleven ticks light up to the value, a raindrop on the cap points at it
+const KNOB = ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'];
+const TICKS = Array.from({ length: 11 }, (_, i) => { const a = (135 + 27 * i) * Math.PI / 180, p = (r) => (44 + r * Math.cos(a)).toFixed(2) + ' ' + (44 + r * Math.sin(a)).toFixed(2); return `<path class="tk" d="M${p(35.4)}L${p(42)}"/>`; }).join('');
+const KNOBS = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 88 80">${TICKS}<image class="kd" href="skin/hw_knob.png" x="-14" y="-14" width="116" height="116"/><image class="kl" href="skin/lt_knob.png" x="-14" y="-14" width="116" height="116"/><g class="cap"><path d="M44 23C46.6 27.4 48.6 30 48.6 32.6a4.6 4.6 0 0 1-9.2 0C39.4 30 41.4 27.4 44 23Z"/></g></svg><div><b></b><span></span></div></div>`).join(''); $('#dials').innerHTML = KNOBS;
 const dials = $$('#dials .dial');
-const face = (d, x, name) => { const n = Math.round(x * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = name; d.querySelector('.cap').setAttribute('transform', `rotate(${180 + 360 * x} 38 38)`); d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * x)} ${C}`); d.setAttribute('aria-label', name); d.setAttribute('aria-valuenow', n); };
+const face = (d, x, name) => { const n = Math.round(x * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = name; d.querySelector('.cap').setAttribute('transform', `translate(0 -4.8) rotate(${-135 + 270 * x} 44 44)`); d.querySelectorAll('.tk').forEach((k, i) => k.classList.toggle('lit', i <= Math.round(x * 10))); d.setAttribute('aria-label', name); d.setAttribute('aria-valuenow', n); };
 function paint(i) { if (wavy()) return; const c = cur(), d = dials[i]; i += c.o || 0; face(d, c.v[i], c.d[i]); }
 const turn = (d, get, set, home) => {
   let y = 0, x = 0, v = 0;
@@ -561,7 +561,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 q
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-26 a
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

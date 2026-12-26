@@ -1,0 +1,125 @@
+/* The metal front: brushed aluminium, raised keys, framed screens. Loaded after app.css, which keeps the layout.
+   Pictures in skin/ come from the HEXADECA front; 3.1 picture pixels make one pixel here. Their shadows spill out of the
+   piece, so each one is a nine-slice border image on a ::before that reaches past its element. */
+:root{color-scheme:dark;--bg:#1C1C1E;--pan:#26272B;--hi:#33353A;--ink:#E9E6DE;--mut:#A4A7AD;--on:#E9E6DE;--scr:#08090A;--si:#E9E6DE;--sc:#1D1E22;--vio:#A98BFF;--amb:#FFAB45;--grn:#50EB82;--red:#FF3B4E;--lil:var(--vio);--saf:var(--amb);--edge:#3E4046;--soft:#BFC2C7;--face:#26272B}
+html{background:#1C1C1E}
+body{padding:12px 30px;background:url(skin/hw_screw.png) -5px -5px/40px no-repeat,url(skin/hw_screw.png) calc(100% + 5px) -5px/40px no-repeat,url(skin/hw_screw.png) -5px calc(100% + 5px)/40px no-repeat,url(skin/hw_screw.png) calc(100% + 5px) calc(100% + 5px)/40px no-repeat,url(skin/panel.png) 50% 0/cover #1C1C1E}
+
+/* raised keys */
+button,.w,.k{--g:var(--vio);isolation:isolate}button,.w{position:relative}
+button{background:var(--face)!important;color:var(--ink)!important;border-radius:10px!important;text-shadow:0 1px 1px #000A}
+button::before,.w::before,.k::before,#screen::before,.glass::before,#reel::before,.card::before{content:"";position:absolute;z-index:-1;pointer-events:none;border:solid transparent;border-width:0;box-sizing:border-box}
+button::before,.w::before,.k::before{inset:-5px -13px -18px -8px;border-width:15px 23px 30px 18px;border-image:url(skin/hw_key.png) 48 72 92 56 fill/15px 23px 30px 18px stretch}
+button:active:not(:disabled)::before{border-image-source:url(skin/hw_key_down.png)}
+button:active:not(:disabled){padding-top:3px}
+button:disabled{opacity:1;color:#E9E6DE50!important}
+button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px solid #fff;outline-offset:3px}
+/* a lit key: rim and halo outside, a little of the colour on its face */
+button[aria-pressed=true],nav button.now,.on.k,.on.w,.co.k,.co.w,[data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import],[data-view=export] [data-go=export],.mus .set{color:color-mix(in srgb,var(--g) 78%,#fff)!important;box-shadow:0 0 0 3.5px var(--g),0 0 16px 3px color-mix(in srgb,var(--g) 65%,transparent)}
+button[aria-pressed=true]::after,[data-view=play] [data-go=play]::after,[data-view=tape] [data-go=tape]::after,[data-view=import] [data-go=import]::after,[data-view=export] [data-go=export]::after,.mus .set::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:10px;background:color-mix(in srgb,var(--g) 17%,transparent);box-shadow:0 0 0 1.6px var(--g),0 0 13px color-mix(in srgb,var(--g) 60%,transparent);pointer-events:none}
+
+/* top row */
+h1{color:var(--ink);cursor:pointer;margin-right:6px}
+nav{background:none;gap:7px;padding:0;margin-right:8px}nav button{padding:0 15px}
+.bpm{background:none;gap:5px}.bpm span{background:var(--scr);border:1px solid var(--edge);border-radius:7px;color:var(--amb);width:82px;height:38px;line-height:36px;box-shadow:inset 0 2px 5px #000}
+#play{--g:var(--grn);color:var(--grn)!important}#rec{--g:var(--red);color:var(--red)!important;animation:none!important}
+#rec[aria-pressed=true]{color:#fff!important;box-shadow:0 0 0 2px var(--red),0 0 28px 5px var(--red)}#rec[aria-pressed=true]::after{z-index:-1;background:linear-gradient(#FF6B5C,#E01B1B)}
+#click{--g:var(--amb)}
+
+/* play */
+#engines{gap:8px}#fx{gap:8px}#fx button{--g:var(--amb)}#fx .ed{box-shadow:0 0 0 4px #fff,0 0 16px 2px var(--amb)}
+#engines button,#fx button{padding-left:15px}
+#deck{display:flex;flex-direction:column;gap:14px;min-height:0;padding:4px 5px 0}
+#screen{flex:1;background:none;border-radius:0;padding:16px 20px;position:relative;isolation:isolate}
+#screen::before,.glass::before,#reel::before,.card::before{inset:-18px -31px -39px -22px;border-width:35px 48px 55px 39px;border-image:url(skin/hw_bezel.png) 108 148 172 120 fill/35px 48px 55px 39px stretch}
+#screen.sq+#dials{display:none}
+/* inside a screen the buttons are drawn, not moulded */
+.top button::before,#sqm button::before,#sqc button::before,#lbar button::before,#lbar button::after,.card .opt button::before,.top button::after,#sqm button::after,#sqc button::after,.card .opt button::after{display:none}
+.top button,#sqm button,#sqc button,#lbar button,.card .opt button{background:var(--sc)!important;border-radius:7px!important;box-shadow:inset 0 0 0 1px #ffffff1c!important;text-shadow:none}
+.top button[aria-pressed=true],#sqm button[aria-pressed=true],#sqc button[aria-pressed=true]{background:var(--ac)!important;color:#0A0B0C!important}
+.card .opt button[aria-pressed=true],#lbar button[aria-pressed=true]{background:#57EFA4!important;color:#0A0B0C!important}
+#dials{padding:0 6px 2px;flex:none}
+.dial{justify-content:center;gap:8px;padding:0}.dial svg,#ld .dial svg{overflow:visible;width:clamp(68px,11.5vh,104px)}
+.tk{stroke:#80828A;stroke-width:2.4}.tk.lit{stroke:var(--c);filter:drop-shadow(0 0 2.5px var(--c))}
+.dial b{min-width:44px;text-shadow:0 1px 2px #000}
+/* flat black plates */
+#mini,#tfx{background:#070708!important;border:1px solid var(--edge);border-radius:10px!important;box-shadow:1px 3px 8px #000A}#mini::before{display:none}
+
+/* tape */
+#lanes{gap:16px;padding:4px 6px 4px 0}#heads{gap:6px}.hd{gap:6px}.hd button{border-radius:9px!important}
+#reel{flex:1;min-width:0;position:relative;isolation:isolate;padding:6px}#reel[hidden]{display:none}#lc{display:block;width:100%;height:100%;background:none;border-radius:9px}
+.hd .n{--g:var(--t);border:0;color:var(--t)!important}.hd .m{--g:var(--red)}.hd .s{--g:var(--amb)}
+.hd .m[aria-pressed=true],.hd .s[aria-pressed=true],.hd .l[aria-pressed=true]{color:color-mix(in srgb,var(--g) 78%,#fff)!important}
+.hd .v::before,.hd .p::before{display:none}.hd .v,.hd .p{border:1px solid var(--edge);border-radius:7px!important;box-shadow:inset 0 2px 5px #000;margin:2px 0 5px}
+.hd .v{background:linear-gradient(90deg,#5B45A0 var(--p),#0B0A12 var(--p))!important}.hd .p{background:linear-gradient(var(--amb),var(--amb)) var(--x) 100%/3px 8px no-repeat,#0B0A12!important}
+#lfo{background:none;padding:0;border-radius:0;gap:14px}.glass{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:14px 18px;position:relative;isolation:isolate}
+#tools{gap:9px;padding-bottom:4px}#tools [aria-pressed=true]{--g:var(--vio)}#mfx{--g:var(--amb)!important}#tools label{background:none}
+#tfb{gap:9px}#tfb button{--g:var(--amb)}#tfb .ed{box-shadow:0 0 0 4px #fff,0 0 15px 1px var(--amb)}#tfx .dial svg{width:74px}
+input[type=range]{appearance:none;-webkit-appearance:none;height:50px;margin:-3px 0;background:linear-gradient(#020202,#020202) 50% 50%/100% 6px no-repeat,repeating-linear-gradient(90deg,#82848A 0 1px,transparent 1px 10%) 50% 50%/calc(100% - 12px) 26px no-repeat}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:32px;height:50px;border:0;background:url(skin/hw_fader_cap.png) 50% 50%/32px 50px no-repeat}
+input[type=range]::-moz-range-thumb{width:32px;height:50px;border:0;background:url(skin/hw_fader_cap.png) 50% 50%/32px 50px no-repeat}
+
+/* keyboard */
+footer{gap:14px;padding-bottom:6px}.oct,.mus{gap:8px}.oct span{color:var(--mut);line-height:1.1}.mus .set small{color:inherit}
+#keys,#keys .w,#keys .k{gap:6px}#keys .w,#keys .k{background:none;border-radius:11px}
+#keys .w{color:#3A3833;padding-bottom:14px}#keys .w::before{border-image-source:url(skin/hw_ivory.png)}#keys .k::before{border-image-source:url(skin/hw_pad.png)}
+#keys .w.on::before{border-image-source:url(skin/hw_ivory_down.png)}#keys .k.on::before{border-image-source:url(skin/hw_pad_down.png)}
+#keys .k{width:calc(100%/14 - 6px)}#keys .on{--g:var(--amb);background:none}#keys .co{--g:var(--vio);background:none}
+#keys .w.on,#keys .w.co{color:#3A3833!important}#keys .on::before{filter:sepia(.5) saturate(2.2) hue-rotate(-12deg)}
+#keys .w.out::before{filter:brightness(.52)}#keys .k.out::before{filter:brightness(.55)}
+#keys .root::after{background:#7A5FD0}#keys .k.root::after{background:var(--vio)}
+
+/* import, export, sheets */
+.card{background:none;border-radius:0;position:relative;isolation:isolate;margin:4px 6px 10px 5px}
+.row{border-color:var(--edge)}.row em,.row em.ap{background:var(--scr);color:var(--amb);border:1px solid var(--edge);border-radius:7px}.row small,.foot p{color:var(--soft)}.list{padding:0 16px 14px 4px}
+#doit,.row>button,.act .go,#go{--g:var(--amb);color:var(--amb)!important}#doit:disabled,.row>button:disabled{color:#FFAB4555!important}
+dialog{background:url(skin/panel.png) 50% 0/1332px #1C1C1E;border:1px solid var(--edge);border-radius:14px;box-shadow:0 20px 60px #000;padding:24px}dialog::backdrop{background:#000B}
+.opt,.pl,.act{gap:10px}.pl{padding:3px 14px 18px 5px}.act{margin-top:20px;padding-bottom:4px}.opt{margin-bottom:18px}dialog .opt.four{gap:10px;margin-bottom:12px}
+input[type=search]{background:var(--scr);color:var(--ink);border:1px solid var(--edge);border-radius:8px}
+#toast,#wake{background:#120E08!important;color:var(--amb)!important;border:1px solid var(--amb);border-radius:9px!important;box-shadow:0 4px 18px #000}#wake::before{display:none}
+#start{background:url(skin/panel.png) 50% 0/cover #1C1C1E}#start p{color:var(--soft)}#start a{color:var(--amb)}
+.midi{gap:10px;padding-right:6px}#midi{--g:var(--amb)}#midi.hit{box-shadow:0 0 0 4px #fff,0 0 18px 3px var(--amb)}
+
+@media(max-width:1300px){#deck{padding-left:4px}nav{gap:6px}nav button{padding:0 11px}h1{font-size:24px}.pill{padding:0 12px}.round{width:50px}header{gap:9px}.bpm span{width:74px}}
+@media(max-width:900px){body{padding:8px 12px;background:url(skin/panel.png) 50% 0/cover #1C1C1E}header{gap:7px}nav{margin-right:0}nav button{padding:0 9px}.pill{padding:0 9px}.round{width:44px}.bpm span{width:66px}
+#lanes{gap:12px}.hd{gap:4px}#heads{gap:5px}#engines,#fx{overflow-y:hidden;padding:0 4px 8px 2px}#engines button,#fx button{padding:0 14px}
+#dials{grid-template-columns:repeat(4,1fr)}#dials .dial{gap:2px}#dials .dial b{font-size:19px;min-width:30px}[data-view=play] #v-play{grid-template:56px minmax(0,1fr) 56px 48px/minmax(0,1fr)}
+footer{gap:10px}.card{width:auto}}
+
+/* ---- the light front: pale aluminium, black labels. Screens and small displays stay black. ---- */
+.kl{display:none}.cap path{fill:#F8F8F8}
+[data-skin=light]{color-scheme:light;--ink:#0E0F11;--soft:#2E3136;--mut:#3A3D43;--si:#E9E6DE}
+[data-skin=light],[data-skin=light] #start{background-color:#CBCCCE}
+[data-skin=light] body{background-image:url(skin/hw_screw.png),url(skin/hw_screw.png),url(skin/hw_screw.png),url(skin/hw_screw.png),url(skin/lt_panel.png);background-color:#CBCCCE}
+[data-skin=light] #start,[data-skin=light] dialog{background-image:url(skin/lt_panel.png);background-color:#CBCCCE}
+[data-skin=light] :is(#screen,.glass,.card,#mini,#tfx,.hd .v,.hd .p,input[type=search]){--ink:#E9E6DE;--soft:#BFC2C7;--mut:#A4A7AD}
+[data-skin=light] :is(#tfb button,#pick){--ink:#0E0F11}
+[data-skin=light] button{text-shadow:0 1px 0 #FFF8}
+[data-skin=light] :is(.top button,#sqm button,#sqc button,#lbar button,.card .opt button,#mini,.hd .v,.hd .p){text-shadow:none}
+[data-skin=light] button::before{border-image-source:url(skin/lt_key.png)}[data-skin=light] button:active:not(:disabled)::before{border-image-source:url(skin/lt_key_down.png)}
+[data-skin=light] button:disabled{color:#0E0F1160!important}[data-skin=light] :is(#screen,.glass,.card .opt) button:disabled{color:#E9E6DE50!important}
+/* lit keys: the label stays black, the face takes more of the colour */
+[data-skin=light] :is(nav button,.pill,#engines button,#fx button,#tools button,#tfb button,dialog .opt button,.mus button,.hd .n,.hd .m,.hd .s,.hd .l,.act .go,.row>button,#doit,#go,.midi button):not(:disabled){color:#0E0F11!important}
+[data-skin=light] .card .opt button:not([aria-pressed=true]){color:#E9E6DE!important}
+[data-skin=light] :is([data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import],[data-view=export] [data-go=export],button[aria-pressed=true],.mus .set)::after{background:color-mix(in srgb,var(--g) 48%,transparent);box-shadow:0 0 0 2px var(--g),0 0 13px 1px var(--g)}
+[data-skin=light]{--face:#BEC0C4;--vio:#8E6BFF;--amb:#FFAB45}
+[data-skin=light] .hd .n{text-decoration:underline 4px color-mix(in srgb,var(--t) 88%,#000);text-underline-offset:4px}
+[data-skin=light] #play{color:#0B8F45!important}[data-skin=light] #rec{color:#D3132B!important}[data-skin=light] #rec[aria-pressed=true]{color:#fff!important}
+[data-skin=light] #rec[aria-pressed=true]::after{background:linear-gradient(#FF6B5C,#E01B1B)}
+[data-skin=light] .oct span{color:#0E0F11}
+[data-skin=light] #start a{color:#0E0F11}
+[data-skin=light] .row{border-color:#8E9196}
+/* knobs in the same metal; the values on the front turn black, the ticks take deeper colours */
+[data-skin=light] .kd{display:none}[data-skin=light] .kl{display:inline}[data-skin=light] .cap path{fill:#0E0F11}
+[data-skin=light] :is(#dials,#ld) .tk{stroke:#85888E}[data-skin=light] :is(#dials,#ld) .dial b{color:#0E0F11;text-shadow:0 1px 0 #FFF8}
+[data-skin=light] :is(#dials,#ld) .tk.lit{stroke:var(--k);filter:drop-shadow(0 0 1.5px var(--k))}
+[data-skin=light] .dial:nth-child(1){--k:#079552}[data-skin=light] .dial:nth-child(2){--k:#7450D8}[data-skin=light] .dial:nth-child(3){--k:#E01F38}[data-skin=light] .dial:nth-child(4){--k:#2457E6}
+[data-skin=light] input[type=range]{background:linear-gradient(#17181A,#17181A) 50% 50%/100% 6px no-repeat,repeating-linear-gradient(90deg,#4A4D52 0 1px,transparent 1px 10%) 50% 50%/calc(100% - 12px) 26px no-repeat}
+[data-skin=light] :is(#doit,.row>button):disabled{color:#0E0F1160!important}
+/* a face under the slices, so no metal shows through their seams */
+#keys .w,#keys .w.on,#keys .w.co{background:#D8D4C7}#keys .k,#keys .k.on,#keys .k.co{background:#27282C}#keys .w.out{background:#716F68}
+/* the header stays on one line in the smallest desktop window, MIDI button included */
+@media(min-width:901px) and (max-width:1170px){header{gap:7px}h1{font-size:22px;gap:7px;margin-right:0}nav{gap:5px;margin-right:0}nav button,.pill{padding:0 9px}.round{width:42px}.bpm button{width:34px}.bpm span{width:68px}}
+@media(max-width:900px){[data-skin=light] body{background-image:url(skin/lt_panel.png)}h1{font-size:0;gap:0;margin:0}header{gap:6px}nav{gap:5px}nav button,.pill{padding:0 8px;font-size:15px}.round{width:40px}.bpm{gap:4px}.bpm button{width:32px}.bpm span{width:62px;font-size:14px}}
+/* LFO page of the Play screen */
+#tabs .live:not([aria-pressed=true]){box-shadow:inset 0 0 0 2px #57EFA4!important}#dials.words .dial b{font-size:17px;line-height:1.1;max-width:86px}

@@ -18,7 +18,7 @@ else {
     session.defaultSession.setPermissionRequestHandler((w, p, cb) => cb(ok.has(p) && mine(w.getURL())));
     session.defaultSession.setPermissionCheckHandler((w, p, origin) => ok.has(p) && mine(origin));
     Menu.setApplicationMenu(null);
-    win = new BrowserWindow({ width: 1200, height: 860, useContentSize: true, minWidth: 1060, minHeight: 640, backgroundColor: '#D8DBD8', title: 'Drizzle', show: false, icon: path.join(ROOT, 'icon.png'),
+    win = new BrowserWindow({ width: 1200, height: 860, useContentSize: true, minWidth: 1060, minHeight: 640, backgroundColor: '#1C1C1E', title: 'Drizzle', show: false, icon: path.join(ROOT, 'icon.png'),
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', spellcheck: false } });
     win.once('ready-to-show', () => win.show()); setTimeout(() => { if (win && !win.isVisible()) win.show(); }, 4000);
     win.webContents.on('will-navigate', (e, u) => { if (u !== HOME) e.preventDefault(); });

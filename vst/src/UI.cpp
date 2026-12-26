@@ -1,12 +1,31 @@
-// Drizzle window: same layout, colours and drawings as the web app's Play screen. GPL-3.0-only.
+// Drizzle window: same layout, metal front and drawings as the web app's Play screen, in a dark and a light skin. GPL-3.0-only.
 #include "DistrhoUI.hpp"
 #include "Plugin.hpp"
 #include "scenes.hpp"
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 static double clockS() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 START_NAMESPACE_DISTRHO
 static Color hex(int c, float a = 1) { return Color(c >> 16 & 255, c >> 8 & 255, c & 255, a); }
-static const int BG = 0xD8DBD8, PAN = 0xF0F2EF, HI = 0xC0C6C1, INK = 0x1B211F, MUT = 0x505A55, SCR = 0x0A0B0C, SI = 0xF1F3F0, SC = 0x26292B, LIL = 0xB9A5F0, LID = 0x1D1436, SAF = 0xF2B632, KEYG = 0x16191A;
+static const int SCR = 0x0A0B0C, SI = 0xE9E6DE, SC = 0x1D1E22, EDGE = 0x3E4046, AMB = 0xFFAB45, DEEP[4] = { 0x079552, 0x7450D8, 0xE01F38, 0x2457E6 };
+static int mixc(int a, int b, float t) { int q = 0; for (int i = 0; i < 24; i += 8) q |= (int)((a >> i & 255) * (1 - t) + (b >> i & 255) * t) << i; return q; }
+// the skin is a taste of the user, not part of a song: it lives in a small file, shared by every Drizzle window
+static std::string skinFile(bool make) {
+#ifdef _WIN32
+    const char* h = getenv("APPDATA"); if (!h) return ""; std::string d = std::string(h) + "\\DAFONK"; if (make) _mkdir(d.c_str()); return d + "\\drizzle-vst-skin.txt";
+#else
+    const char* h = getenv("HOME"); if (!h) return ""; std::string d = std::string(h) + "/.config"; if (make) mkdir(d.c_str(), 0755); return d + "/drizzle-vst-skin.txt";
+#endif
+}
+static bool skinLoad() { FILE* q = fopen(skinFile(false).c_str(), "r"); if (!q) return false; const int c = fgetc(q); fclose(q); return c == 'l'; }
+static void skinSave(bool light) { if (FILE* q = fopen(skinFile(true).c_str(), "w")) { fputs(light ? "light" : "dark", q); fclose(q); } }
 static const int KNOB[4] = { 0x57EFA4, 0xCFCBFA, 0xFF5266, 0x5A84FF }, ORDER[8] = { 0, 1, 2, 3, 7, 4, 5, 6 };
 static const int WK[14] = { 0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23 }, BK[10][2] = { { 1, 1 }, { 2, 3 }, { 3, 5 }, { 5, 8 }, { 6, 10 }, { 8, 13 }, { 9, 15 }, { 10, 17 }, { 12, 20 }, { 13, 22 } };
 static const char* ENVN[4] = { "Attack", "Decay", "Sustain", "Release" };
@@ -15,7 +34,7 @@ struct Box { float x, y, w, h; bool in(double a, double b) const { return a >= x
 class DrizzleUI : public UI {
     static constexpr float W = 1040, H = 680;
     float val[P_COUNT]; int page = 0, fxed = -1, base = 53, drag = -1, knob = 0, note = -1; bool menu = false; float dy = 0, dx = 0, dv = 0, lv = 0; double clickT = 0; int clickK = -1; uint32_t hitAt = 0, midiAt = 0; double midiT = -9;
-    FontId md, bd; Scenes scenes; double t0 = clockS(), now = 0, last = 0;
+    FontId md, bd; bool light = skinLoad(); NanoImage img[IMG_N]; Scenes scenes; double t0 = clockS(), now = 0, last = 0;
     Engine* en() const { auto* p = static_cast<DrizzlePlugin*>(getPluginInstancePointer()); return p ? &p->e : nullptr; }
     int eng() const { return std::max(0, std::min(7, (int)(val[P_ENG] + .5f))); }
     float k() const { return std::min(getWidth() / W, getHeight() / H); }
@@ -24,12 +43,12 @@ class DrizzleUI : public UI {
     // where things are
     Box bEng(int i) const { return { 18, 72 + i * 53.f, 168, 48 }; }
     Box bFx(int i) const { return { 814 + (i % 2) * 106.f, 72 + (i / 2) * 106.f, 102, 101 }; }
-    const Box scr { 195, 72, 610, 419 };
+    const Box scr { 195, 72, 610, 312 };
     // pages: 0 sound, 1 mix (Vapor only), 2 envelope, 3 LFO
     int tabs() const { return eng() == 7 ? 4 : 3; } int tabPage(int i) const { return tabs() == 4 ? i : i ? i + 1 : 0; }
     Box bTab(int i) const { static const float WD[4] = { 66, 48, 86, 52 }; float x = bPre.x - 8; for (int j = tabs() - 1; j >= i; j--) x -= WD[tabPage(j)] + 4; return { x, scr.y + 14, WD[tabPage(i)], 40 }; }
     Box bWave(int i) const { static const float X[3] = { 0, 60, 126 }, WD[3] = { 56, 62, 56 }; return { scr.x + scr.w - 20 - 182 + X[i], scr.y + 60, WD[i], 34 }; }
-    const Box bPic { 211, 170, 578, 220 };
+    const Box bPic { 211, 170, 578, 200 };
     bool wavy() const { return page == 3 && fxed < 0; } int lp(int k) const { return P_LFO + eng() * NLFO + k; } int lv_(int k) const { return (int)(val[lp(k)] + .5f); }
     // where the wave can go from here: volume, pitch, the knobs of this engine and of the effects that are on
     int dests(int* L) const { int n = 0; L[n++] = 0; L[n++] = 1; for (int i = 0; i < ENG[eng()].n; i++) L[n++] = 2 + i; const int d = lv_(L_DEST); for (int f = 0; f < 7; f++) if (val[P_FXON + f] > .5f || (d >= 10 && (d - 10) / 4 == f)) for (int i = 0; i < 4; i++) L[n++] = 10 + f * 4 + i; return n; }
@@ -39,8 +58,8 @@ class DrizzleUI : public UI {
     float frac(int i) const { if (!wavy() || i < 2) return val[param(i)] / 100; if (i == 2) return (lv_(L_SHAPE) + .5f) / NLSHAPE; int L[NDEST], n; const int a = destAt(L, n); return (a + .5f) / n; }
     void put(int i, float v) { v = std::max(0.f, std::min(1.f, v)); if (!wavy() || i < 2) { set(param(i), v * 100, false); return; } float q; if (i == 2) q = std::min(NLSHAPE - 1, (int)(v * NLSHAPE)); else { int L[NDEST]; const int n = dests(L); q = L[std::min(n - 1, (int)(v * n))]; } if (q != val[param(i)]) set(param(i), q, false); }
     void next(int i) { if (i == 2) set(lp(L_SHAPE), (lv_(L_SHAPE) + 1) % NLSHAPE); else { int L[NDEST], n; const int a = destAt(L, n); set(lp(L_DEST), L[(a + 1) % n]); } }
-    const Box bPre { 685, 86, 100, 40 }, bVol { 760, 17, 262, 42 }, bPrev { 176, 16, 44, 44 }, bNext { 448, 16, 44, 44 }, bName { 224, 16, 220, 44 }, bOu { 18, 502, 68, 66 }, bOd { 18, 594, 68, 66 };
-    Box bDial(int i) const { return { scr.x + 14 + i * 146.f, scr.y + 326, 144, 86 }; }
+    const Box bPre { 685, 86, 100, 40 }, bVol { 760, 17, 262, 42 }, bSkin { 606, 16, 72, 44 }, bPrev { 176, 16, 44, 44 }, bNext { 448, 16, 44, 44 }, bName { 224, 16, 220, 44 }, bOu { 18, 502, 68, 66 }, bOd { 18, 594, 68, 66 };
+    Box bDial(int i) const { return { scr.x + 14 + i * 146.f, scr.y + 324, 144, 94 }; }
     static constexpr float KX = 96, KW = 926, KY = 502, KH = 158;
     Box bWhite(int i) const { const float s = (KW + 5) / 14; return { KX + i * s, KY + 62, s - 5, KH - 62 }; }
     Box bBlack(int i) const { const float s = (KW + 5) / 14; return { KX + BK[i][0] * s - 2.5f - 31, KY, 62, 58 }; }
@@ -54,10 +73,27 @@ class DrizzleUI : public UI {
     void stopNote() { if (note >= 0) { sendNote(0, note, 0); note = -1; } }
     int keyAt(double x, double y, float& v) const { for (int i = 0; i < 10; i++) { const Box b = bBlack(i); if (b.in(x, y)) { v = (y - b.y) / b.h; return base + BK[i][1]; } } for (int i = 0; i < 14; i++) { const Box b = bWhite(i); if (b.in(x, y)) { v = (y - b.y) / b.h; return base + WK[i]; } } return -1; }
 
+    // the metal front. Pictures: 3.1 pixels make one unit; each spills its shadow around the piece and stretches as nine slices.
+    int ink() const { return light ? 0x0E0F11 : 0xE9E6DE; } int mut() const { return light ? 0x3A3D43 : 0xA4A7AD; } int vio() const { return light ? 0x8E6BFF : 0xA98BFF; }
+    void slices(int im, const Box& b, const float (&pad)[4], const float (&cut)[4]) { // left, top, right, bottom, in picture pixels
+        const Size<uint> z = img[im].getSize(); const float iw = z.getWidth(), ih = z.getHeight(), u = 3.102f, q = k(); if (iw < 1) return;
+        auto X = [&](float v) { return roundf(ox() + v * q); }; auto Y = [&](float v) { return roundf(oy() + v * q); };
+        const float dx[4] = { X(b.x - pad[0] / u), X(b.x + (cut[0] - pad[0]) / u), X(b.x + b.w - (cut[2] - pad[2]) / u), X(b.x + b.w + pad[2] / u) }, dy[4] = { Y(b.y - pad[1] / u), Y(b.y + (cut[1] - pad[1]) / u), Y(b.y + b.h - (cut[3] - pad[3]) / u), Y(b.y + b.h + pad[3] / u) };
+        const float sx[4] = { 0, cut[0], iw - cut[2], iw }, sy[4] = { 0, cut[1], ih - cut[3], ih };
+        save(); resetTransform(); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) { const float w = dx[i + 1] - dx[i], h = dy[j + 1] - dy[j]; if (w < 1 || h < 1) continue; const float fx = w / (sx[i + 1] - sx[i]), fy = h / (sy[j + 1] - sy[j]);
+            beginPath(); rect(dx[i], dy[j], w, h); fillPaint(imagePattern(dx[i] - sx[i] * fx, dy[j] - sy[j] * fy, iw * fx, ih * fy, 0, img[im], 1)); fill(); } restore();
+    }
+    void pic(int im, float cx, float cy, float size, float sh = 0) { const float h = sh > 0 ? sh : size; beginPath(); rect(cx - size / 2, cy - h / 2, size, h); fillPaint(imagePattern(cx - size / 2, cy - h / 2, size, h, 0, img[im], 1)); fill(); }
+    void metal(float x, float y, float w, float h) { const float s = std::max(w / 1332, h / 890); beginPath(); rect(x, y, w, h); fillPaint(imagePattern(x + (w - 1332 * s) / 2, y, 1332 * s, 890 * s, 0, img[light ? IMG_LT_PANEL : IMG_PANEL], 1)); fill(); }
+    void halo(const Box& b, int c) { const float g = 14; beginPath(); rect(b.x - g, b.y - g, b.w + 2 * g, b.h + 2 * g); fillPaint(boxGradient(b.x - 2, b.y - 2, b.w + 4, b.h + 4, 10, g, hex(c, .75f), hex(c, 0))); fill(); }
+    void rim(const Box& b, int c, float tint) { beginPath(); roundedRect(b.x, b.y, b.w, b.h, 9); fillColor(hex(c, tint)); fill(); beginPath(); roundedRect(b.x - .8f, b.y - .8f, b.w + 1.6f, b.h + 1.6f, 9.5f); strokeColor(hex(c)); strokeWidth(1.7f); stroke(); }
+    static constexpr float PAD[4] = { 24, 16, 40, 56 }, CUT[4] = { 56, 48, 72, 92 }, BPAD[4] = { 60, 48, 88, 112 }, BCUT[4] = { 120, 108, 148, 172 };
+    void key(const Box& b, int lit = -1) { if (lit >= 0) halo(b, lit); slices(light ? IMG_LT_KEY : IMG_KEY, b, PAD, CUT); if (lit >= 0) rim(b, lit, light ? .45f : .17f); }
+    int on(int c) const { return light ? 0x0E0F11 : mixc(0xFFFFFF, c, .78f); }
+    void plate(const Box& b, float r) { box(b, r, SCR); beginPath(); roundedRect(b.x + .5f, b.y + .5f, b.w - 1, b.h - 1, r); strokeColor(hex(EDGE)); strokeWidth(1); stroke(); }
     // drawing helpers
     void box(const Box& b, float r, int c) { beginPath(); roundedRect(b.x, b.y, b.w, b.h, r); fillColor(hex(c)); fill(); }
     void txt(float x, float y, const char* s, float size, int c, int al = ALIGN_LEFT | ALIGN_MIDDLE, bool bold = true) { fontFaceId(bold ? bd : md); fontSize(size); textAlign(al); fillColor(hex(c)); text(x, y, s, nullptr); }
-    void roundTB(const Box& b, float t, float q) { beginPath(); moveTo(b.x + t, b.y); lineTo(b.x + b.w - t, b.y); quadTo(b.x + b.w, b.y, b.x + b.w, b.y + t); lineTo(b.x + b.w, b.y + b.h - q); bezierTo(b.x + b.w, b.y + b.h - q * .45f, b.x + b.w - q * .45f, b.y + b.h, b.x + b.w - q, b.y + b.h); lineTo(b.x + q, b.y + b.h); bezierTo(b.x + q * .45f, b.y + b.h, b.x, b.y + b.h - q * .45f, b.x, b.y + b.h - q); lineTo(b.x, b.y + t); quadTo(b.x, b.y, b.x + t, b.y); closePath(); }
     void mid(const Box& b, const char* s, float size, int c) { txt(b.x + b.w / 2, b.y + b.h / 2, s, size, c, ALIGN_CENTER | ALIGN_MIDDLE); }
     void tri(float x, float y, float s, int dir, int c) { beginPath(); const float a = dir * 1.5707963f; for (int i = 0; i < 3; i++) { const float q = a + i * 2.0943951f; const float px = x + cosf(q) * s, py = y + sinf(q) * s; i ? lineTo(px, py) : moveTo(px, py); } closePath(); fillColor(hex(c)); fill(); }
     // the DAFONK mark, redrawn from its official vector file (512 x 512)
@@ -68,22 +104,21 @@ class DrizzleUI : public UI {
         restore();
     }
     void dial(int i) {
-        const Box b = bDial(i); const int p = param(i); const float v = frac(i), cx = b.x + 40, cy = b.y + 43; const int c = KNOB[i]; const float A = 1.5707963f;
-        save(); translate(cx, cy); beginPath(); circle(0, 0, 35); strokeColor(hex(0x352F5C)); strokeWidth(2); stroke();
-        beginPath(); arc(0, 0, 35, A, A + std::max(.004f, v) * 6.28318f, CW); strokeColor(hex(c)); strokeWidth(2.5f); lineCap(ROUND); stroke();
-        rotate(3.1415927f + 6.2831853f * v); beginPath(); for (int j = 0; j < 96; j++) { const float a = j / 96.f * 6.2831853f, r = 25.5f + 2.6f * cosf(a * 8); j ? lineTo(r * sinf(a), -r * cosf(a)) : moveTo(0, -r); } closePath(); fillColor(hex(c)); fill();
-        beginPath(); circle(0, 0, 19); strokeColor(hex(SCR, .28f)); strokeWidth(1.5f); stroke();
-        beginPath(); moveTo(0, -23.5f); bezierTo(4, -17, 7, -13, 7, -9); arc(0, -9, 7, 0, 3.1415927f, CW); bezierTo(-7, -13, -4, -17, 0, -23.5f); closePath(); fillColor(hex(SCR)); fill(); restore();
+        const Box b = bDial(i); const int p = param(i); const float v = frac(i), cx = b.x + 44, cy = b.y + 50, D = 50; const int lamp = light ? DEEP[i] : KNOB[i], c = light ? ink() : lamp, lit = (int)(v * 10 + .5f);
+        lineCap(BUTT); for (int t = 0; t <= 10; t++) { const float a = (135 + 27 * t) * .01745329f, ca = cosf(a), sa = sinf(a); for (int g = t <= lit ? 0 : 1; g < 2; g++) { beginPath(); moveTo(cx + ca * D * .68f, cy + sa * D * .68f); lineTo(cx + ca * D * .82f, cy + sa * D * .82f); strokeColor(t <= lit ? hex(lamp, g ? 1 : .28f) : hex(light ? 0x85888E : 0x80828A)); strokeWidth(g ? 2.3f : 6); stroke(); } }
+        pic(light ? IMG_LT_KNOB : IMG_KNOB, cx, cy, D * 116 / 52);
+        save(); translate(cx, cy - D * .0923f); rotate((-135 + 270 * v) * .01745329f); scale(D / 52, D / 52); beginPath(); moveTo(0, -21); bezierTo(2.6f, -16.6f, 4.6f, -14, 4.6f, -11.4f); arc(0, -11.4f, 4.6f, 0, 3.1415927f, CW); bezierTo(-4.6f, -14, -2.6f, -16.6f, 0, -21); closePath(); fillColor(hex(light ? 0x0E0F11 : 0xF8F8F8)); fill(); restore();
         if (wavy()) {
             char s[48]; if (i == 0) { const float r = val[p] / 100; const double hz = .05 * pow(400, r); if (lv_(L_SYNC)) snprintf(s, 48, "%s", LRATE[std::min(NLRATE - 1, (int)(r * NLRATE))]); else snprintf(s, 48, hz < 1 ? "%.2f Hz" : "%.1f Hz", hz); } else if (i == 1) snprintf(s, 48, "%d", (int)(val[p] + .5f)); else if (i == 2) snprintf(s, 48, "%s", LSHAPE[std::min(NLSHAPE - 1, lv_(L_SHAPE))]); else destName(s, 48);
-            fontFaceId(bd); fontSize(i == 1 ? 25 : 15.5f); fillColor(hex(c)); textLineHeight(1); if (i < 3) { textAlign(ALIGN_LEFT | ALIGN_MIDDLE); text(b.x + 84, b.y + 33, s, nullptr); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(SI)); text(b.x + 84, b.y + 47, label(i), nullptr); } else { textAlign(ALIGN_LEFT | ALIGN_TOP); textBox(b.x + 80, b.y + 27, 74, s, nullptr); } return;
+            fontFaceId(bd); fontSize(i == 1 ? 25 : 15.5f); fillColor(hex(c)); textLineHeight(1); if (i < 3) { textAlign(ALIGN_LEFT | ALIGN_MIDDLE); text(b.x + 92, b.y + 40, s, nullptr); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); text(b.x + 92, b.y + 54, label(i), nullptr); } else { textAlign(ALIGN_LEFT | ALIGN_TOP); textBox(b.x + 90, b.y + 34, 64, s, nullptr); } return;
         }
-        char s[8]; snprintf(s, 8, "%d", (int)(val[p] + .5f)); txt(b.x + 84, b.y + 33, s, 25, c); const char* n = label(i); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(SI)); textLineHeight(.95f); textBox(b.x + 84, b.y + 47, 66, n, nullptr);
+        char s[8]; snprintf(s, 8, "%d", (int)(val[p] + .5f)); txt(b.x + 92, b.y + 40, s, 25, c); const char* n = label(i); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); textLineHeight(.95f); textBox(b.x + 92, b.y + 54, 62, n, nullptr);
     }
 public:
     DrizzleUI() : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT) {
         for (int i = 0; i < P_COUNT; i++) val[i] = DrizzlePlugin::def(i);
         md = createFontFromMemory("md", fontMd, fontMdN, false); bd = createFontFromMemory("bd", fontBd, fontBdN, false);
+        for (int i = 0; i < IMG_N; i++) img[i] = createImageFromMemory(imgData[i], imgSize[i], IMAGE_GENERATE_MIPMAPS);
         setGeometryConstraints(624, 408, true); const double s = getScaleFactor(); if (s > 1.01) setSize((uint)(W * s), (uint)(H * s)); if (Engine* e = en()) { hitAt = e->hitN; midiAt = e->midiN; }
     }
 protected:
@@ -98,31 +133,33 @@ protected:
         repaint();
     }
     void onNanoDisplay() override {
-        const int e = eng(); beginPath(); rect(0, 0, getWidth(), getHeight()); fillColor(hex(BG)); fill(); save(); translate(ox(), oy()); scale(k(), k());
-        mark(18, 20, 36); txt(63, 38, "Drizzle", 28, INK);
-        box(bPrev, 14, PAN); tri(bPrev.x + 23, 38, 8, 2, INK); box(bNext, 14, PAN); tri(bNext.x + 21, 38, 8, 0, INK); box(bName, 14, PAN); const int pr = preset(); mid(bName, pr < 0 ? "Your sound" : FACT[pr].name, 18, INK);
-        { const bool on = now - midiT < .18; beginPath(); circle(518, 38, 6); fillColor(hex(on ? SAF : HI)); fill(); txt(532, 38, "MIDI in", 15, MUT); }
-        txt(bVol.x - 12, 38, "Volume", 15, MUT, ALIGN_RIGHT | ALIGN_MIDDLE); box(bVol, 14, PAN); { const float v = val[P_VOL] / 100, x = bVol.x + 16, w = bVol.w - 74; box({ x, 35, w, 6 }, 3, HI); box({ x, 35, w * v, 6 }, 3, SAF); beginPath(); circle(x + w * v, 38, 10); fillColor(hex(SAF)); fill(); char s[8]; snprintf(s, 8, "%d", (int)(val[P_VOL] + .5f)); txt(bVol.x + bVol.w - 14, 38, s, 16, INK, ALIGN_RIGHT | ALIGN_MIDDLE); }
-        for (int i = 0; i < 8; i++) { const Box b = bEng(i); const bool on = ORDER[i] == e; box(b, 14, on ? LIL : PAN); txt(b.x + 16, b.y + b.h / 2, ENG[ORDER[i]].name, 17, on ? LID : INK); }
-        for (int i = 0; i < 7; i++) { const Box b = bFx(i); const bool on = val[P_FXON + i] > .5f; box(b, 14, on ? SAF : PAN); if (i == fxed) { beginPath(); roundedRect(b.x + 1.5f, b.y + 1.5f, b.w - 3, b.h - 3, 12.5f); strokeColor(hex(INK)); strokeWidth(3); stroke(); } txt(b.x + 14, b.y + b.h / 2, FXD[i].name, 16, INK); }
-        box(scr, 26, SCR); const int ac = scenes.pal(e, fxed, 0);
+        const int e = eng(); beginPath(); rect(0, 0, getWidth(), getHeight()); fillColor(hex(light ? 0xCBCCCE : 0x1C1C1E)); fill(); metal(0, 0, getWidth(), getHeight()); save(); translate(ox(), oy()); scale(k(), k());
+        for (int i = 0; i < 4; i++) pic(IMG_SCREW, i & 1 ? W - 9 : 9, i & 2 ? H - 9 : 9, 27);
+        mark(26, 20, 36); txt(71, 38, "Drizzle", 28, ink());
+        key(bPrev); tri(bPrev.x + 23, 37, 8, 2, ink()); key(bNext); tri(bNext.x + 21, 37, 8, 0, ink()); plate(bName, 8); const int pr = preset(); mid(bName, pr < 0 ? "Your sound" : FACT[pr].name, 18, AMB);
+        { const bool on = now - midiT < .18; if (on) halo({ 514, 34, 8, 8 }, AMB); beginPath(); circle(518, 38, 6.5f); fillColor(hex(0x050505)); fill(); beginPath(); circle(518, 38, 5); fillColor(hex(on ? AMB : 0x3A2A14)); fill(); txt(531, 38, "MIDI in", 15, mut()); }
+        key(bSkin); txt(bSkin.x + bSkin.w / 2, 37, "Skin", 16, ink(), ALIGN_CENTER | ALIGN_MIDDLE);
+        txt(bVol.x - 4, 38, "Volume", 15, mut(), ALIGN_RIGHT | ALIGN_MIDDLE); { const float v = val[P_VOL] / 100, x = bVol.x + 16, w = bVol.w - 74; for (int i = 0; i <= 10; i++) { beginPath(); rect(x + w * i / 10 - .5f, 27, 1, 22); fillColor(hex(light ? 0x4A4D52 : 0x82848A)); fill(); } box({ x - 4, 35, w + 8, 6 }, 3, 0x050505); pic(IMG_FADER_CAP, x + w * v + 2.5f, 42, 34, 34 * 208.f / 132); char s[8]; snprintf(s, 8, "%d", (int)(val[P_VOL] + .5f)); txt(bVol.x + bVol.w - 6, 38, s, 16, ink(), ALIGN_RIGHT | ALIGN_MIDDLE); }
+        for (int i = 0; i < 8; i++) { const Box b = bEng(i); const bool a = ORDER[i] == e; key(b, a ? vio() : -1); txt(b.x + 16, b.y + b.h / 2 - 1, ENG[ORDER[i]].name, 17, a ? on(vio()) : ink()); }
+        for (int i = 0; i < 7; i++) { const Box b = bFx(i); const bool a = val[P_FXON + i] > .5f; key(b, a ? AMB : -1); if (i == fxed) { beginPath(); roundedRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, 12); strokeColor(hex(light ? 0x0E0F11 : 0xFFFFFF)); strokeWidth(1.4f); stroke(); } txt(b.x + 14, b.y + b.h / 2 - 1, FXD[i].name, 16, a ? on(AMB) : ink()); }
+        slices(IMG_BEZEL, scr, BPAD, BCUT); const int ac = scenes.pal(e, fxed, 0);
         if (wavy()) {
             const int d = lv_(L_DEST); const float bs = d < 2 ? 0 : d < 10 ? val[P_SYN + e * 4 + std::min(d - 2, ENG[e].n - 1)] / 100 : val[P_FX + d - 10] / 100; Engine* q = en();
             save(); translate(bPic.x, bPic.y); lineCap(ROUND); lineJoin(ROUND); scenes.wave(this, bPic.w, bPic.h, q ? q->cycle.load() : now, lv_(L_ON), lv_(L_SYNC), val[lp(L_AMT)] / 100, lv_(L_SHAPE), d, bs); restore();
-            for (int i = 0; i < 3; i++) { const bool on = lv_(i); box(bWave(i), 12, on ? 0x57EFA4 : SC); mid(bWave(i), i == 0 ? (on ? "On" : "Off") : i == 1 ? "Sync" : "Key", 15, on ? SCR : SI); }
+            for (int i = 0; i < 3; i++) { const bool on = lv_(i); box(bWave(i), 7, on ? 0x57EFA4 : SC); mid(bWave(i), i == 0 ? (on ? "On" : "Off") : i == 1 ? "Sync" : "Key", 15, on ? SCR : SI); }
         } else { float v[8] = {}; for (int i = 0; i < 8; i++) v[i] = fxed >= 0 ? (i < 4 ? val[P_FX + fxed * 4 + i] / 100 : 0) : i < ENG[e].n ? val[P_SYN + e * 4 + i] / 100 : 0;
-          const Box s { scr.x + 16, scr.y + 60, scr.w - 32, 262 }; save(); scissor(s.x, s.y, s.w, s.h); translate(s.x, s.y); lineCap(ROUND); lineJoin(ROUND); scenes.draw(this, s.w, s.h, now, lv, e, fxed, v); restore(); }
+          const Box s { scr.x + 16, scr.y + 60, scr.w - 32, 240 }; save(); scissor(s.x, s.y, s.w, s.h); translate(s.x, s.y); lineCap(ROUND); lineJoin(ROUND); scenes.draw(this, s.w, s.h, now, lv, e, fxed, v); restore(); }
         txt(scr.x + 20, scr.y + 35, fxed >= 0 ? FXD[fxed].name : ENG[e].name, 33, ac, ALIGN_LEFT | ALIGN_MIDDLE, false);
-        for (int i = 0; i < tabs(); i++) { static const char* T[4] = { "Sound", "Mix", "Envelope", "LFO" }; const bool on = fxed < 0 && tabPage(i) == page; box(bTab(i), 14, on ? ac : SC); mid(bTab(i), T[tabPage(i)], 15.5f, on ? SCR : SI); if (tabPage(i) == 3 && !on && lv_(L_ON)) { const Box b = bTab(i); beginPath(); roundedRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 13); strokeColor(hex(0x57EFA4)); strokeWidth(2); stroke(); } }
-        box(bPre, 14, menu ? ac : SC); mid(bPre, "Presets", 15.5f, menu ? SCR : SI);
+        for (int i = 0; i < tabs(); i++) { static const char* T[4] = { "Sound", "Mix", "Envelope", "LFO" }; const bool on = fxed < 0 && tabPage(i) == page; box(bTab(i), 7, on ? ac : SC); mid(bTab(i), T[tabPage(i)], 15.5f, on ? SCR : SI); if (tabPage(i) == 3 && !on && lv_(L_ON)) { const Box b = bTab(i); beginPath(); roundedRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 6); strokeColor(hex(0x57EFA4)); strokeWidth(2); stroke(); } }
+        box(bPre, 7, menu ? ac : SC); mid(bPre, "Presets", 15.5f, menu ? SCR : SI);
         for (int i = 0; i < 4; i++) dial(i);
-        box(bOu, 14, PAN); txt(bOu.x + 25, bOu.y + 33, "Oct", 15, INK, ALIGN_CENTER | ALIGN_MIDDLE); tri(bOu.x + 51, bOu.y + 35, 7, 3, INK); box(bOd, 14, PAN); txt(bOd.x + 25, bOd.y + 33, "Oct", 15, INK, ALIGN_CENTER | ALIGN_MIDDLE); tri(bOd.x + 51, bOd.y + 31, 7, 1, INK);
-        { char s[24]; snprintf(s, 24, "F%d - E%d", base / 12 - 2, (base + 23) / 12 - 2); txt(52, 581, s, 13, INK, ALIGN_CENTER | ALIGN_MIDDLE, false); }
+        key(bOu); txt(bOu.x + 25, bOu.y + 32, "Oct", 15, ink(), ALIGN_CENTER | ALIGN_MIDDLE); tri(bOu.x + 51, bOu.y + 34, 7, 3, ink()); key(bOd); txt(bOd.x + 25, bOd.y + 32, "Oct", 15, ink(), ALIGN_CENTER | ALIGN_MIDDLE); tri(bOd.x + 51, bOd.y + 30, 7, 1, ink());
+        { char s[24]; snprintf(s, 24, "F%d - E%d", base / 12 - 2, (base + 23) / 12 - 2); txt(52, 582, s, 13, mut(), ALIGN_CENTER | ALIGN_MIDDLE, false); }
         Engine* q = en(); auto down = [&](int n) { return n == note || (q && n >= 0 && n < 128 && (q->held[n >> 5].load() >> (n & 31) & 1)); };
-        for (int i = 0; i < 14; i++) { const Box b = bWhite(i); roundTB(b, 20, 8); fillColor(hex(down(base + WK[i]) ? SAF : 0xFCFDFB)); fill(); if (WK[i] % 12 == 0 || WK[i] % 12 == 7) txt(b.x + b.w / 2, b.y + b.h - 17, WK[i] % 12 ? "C" : "F", 14, INK, ALIGN_CENTER | ALIGN_MIDDLE); }
-        for (int i = 0; i < 10; i++) { const Box b = bBlack(i); roundTB(b, 8, 20); fillColor(hex(down(base + BK[i][1]) ? SAF : KEYG)); fill(); }
-        if (menu) { beginPath(); rect(0, 68, W, H - 68); fillColor(hex(BG, .97f)); fill(); txt(70, 104, "Presets", 28, INK); txt(970, 104, "Click outside to close", 15, MUT, ALIGN_RIGHT | ALIGN_MIDDLE, false);
-            for (int i = 0; i < NPRESET; i++) { const Box b = bItem(i); const bool on = i == pr; box(b, 14, on ? LIL : PAN); txt(b.x + 16, b.y + 22, FACT[i].name, 18, on ? LID : INK); txt(b.x + 16, b.y + 43, ENG[FACT[i].eng].name, 14, on ? LID : MUT, ALIGN_LEFT | ALIGN_MIDDLE, false); } }
+        for (int i = 0; i < 14; i++) { const Box b = bWhite(i); const bool a = down(base + WK[i]); if (a) halo(b, AMB); slices(a ? IMG_IVORY_DOWN : IMG_IVORY, b, PAD, CUT); if (a) rim(b, AMB, .5f); if (WK[i] % 12 == 0 || WK[i] % 12 == 7) txt(b.x + b.w / 2, b.y + b.h - 19, WK[i] % 12 ? "C" : "F", 14, 0x3A3833, ALIGN_CENTER | ALIGN_MIDDLE); }
+        for (int i = 0; i < 10; i++) { const Box b = bBlack(i); const bool a = down(base + BK[i][1]); if (a) halo(b, AMB); slices(a ? IMG_PAD_DOWN : IMG_PAD, b, PAD, CUT); if (a) rim(b, AMB, .4f); }
+        if (menu) { save(); resetTransform(); scissor(0, oy() + 68 * k(), getWidth(), getHeight()); metal(0, 0, getWidth(), getHeight()); restore(); txt(70, 104, "Presets", 28, ink()); txt(970, 104, "Click outside to close", 15, mut(), ALIGN_RIGHT | ALIGN_MIDDLE, false);
+            for (int i = 0; i < NPRESET; i++) { const Box b = bItem(i); const bool a = i == pr; key(b, a ? vio() : -1); txt(b.x + 16, b.y + 21, FACT[i].name, 18, a ? on(vio()) : ink()); txt(b.x + 16, b.y + 41, ENG[FACT[i].eng].name, 14, a ? on(vio()) : mut(), ALIGN_LEFT | ALIGN_MIDDLE, false); } }
         restore();
     }
     bool onMouse(const MouseEvent& ev) override {
@@ -130,6 +167,7 @@ protected:
         if (!ev.press) { if (drag >= 0) { editParameter(drag, false); drag = -1; } stopNote(); repaint(); return true; }
         if (bPrev.in(x, y)) { const int p = preset(); load(p < 0 ? NPRESET - 1 : p - 1); return true; } if (bNext.in(x, y)) { load(preset() + 1); return true; }
         if (bVol.in(x, y)) { drag = P_VOL; editParameter(drag, true); vol(x); return true; }
+        if (bSkin.in(x, y)) { light = !light; skinSave(light); repaint(); return true; }
         if (bName.in(x, y)) { menu = !menu; repaint(); return true; }
         if (menu) { for (int i = 0; i < NPRESET; i++) if (bItem(i).in(x, y)) { load(i); return true; } menu = false; repaint(); return true; }
         if (bPre.in(x, y)) { menu = true; repaint(); return true; }

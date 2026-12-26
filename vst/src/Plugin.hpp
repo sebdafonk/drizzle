@@ -9,10 +9,10 @@ public:
 protected:
     const char* getLabel() const override { return "Drizzle"; }
     const char* getDescription() const override { return "Pocket synth with eight engines and seven effects"; }
-    const char* getMaker() const override { return "Drizzle"; }
+    const char* getMaker() const override { return "DAFONK"; }
     const char* getHomePage() const override { return "https://sebdafonk.github.io/drizzle/"; }
     const char* getLicense() const override { return "GPL-3.0-only"; }
-    uint32_t getVersion() const override { return d_version(0, 2, 0); }
+    uint32_t getVersion() const override { return d_version(0, 3, 0); }
     void initParameter(uint32_t i, Parameter& p) override;
     float getParameterValue(uint32_t i) const override { return i < P_COUNT ? val[i].load() : 0; }
     void setParameterValue(uint32_t i, float v) override;
