@@ -26,8 +26,8 @@ void *memcpy(void *d, const void *s, size_t n) { return __builtin_memcpy(d, s, n
 void *memmove(void *d, const void *s, size_t n) { return __builtin_memmove(d, s, n); }
 
 typedef struct {
-    int on, note, eng, stage, age, w, slot;
-    float vel, env, f, ph[7], lp, lp2, ap[2], ax[2], fenv, hold, held, s1, s2, g, k, tune;
+    int on, note, eng, stage, age, w, slot, grp, gn; /* grp: part of the one line of mono, legato or unison. gn: samples of glide left */
+    float velT, p, dp, det, vel, env, f, ph[7], lp, lp2, ap[2], ax[2], fenv, hold, held, s1, s2, g, k, tune;
     double pos;
     float ks[KS];
 } voice;
@@ -39,6 +39,9 @@ static float tune = 1, bend = 1, gain = 1, gainT = 1, lfo, OL[128], OR[128], TL[
 static float smp[SMAX], drm[SMAX];
 static int smpN, drmN, dA[24], dB[24];
 static float dP[24], dV[24];
+/* how each synth shares its voices: 0 poly, 1 mono, 2 legato, 3 unison */
+static int vmode[NENG], vnum[NENG], stk[NENG][32], stn[NENG], chN[NENG][2], chT[NENG], tick = 1;
+static float vport[NENG], vdet[NENG], chP[NENG][2][16];
 static cwo_t cwo; static delay_t dly; static grid_t grd; static nitro_t nit; static phone_t pho; static punch_t pun; static spring_t spr;
 static float dl[500000], dr_[500000], gmem[1200000];
 static int chw, chtail;
@@ -101,17 +104,23 @@ EX(init) void init(void) {
 }
 EX(mem_ok) int mem_ok(void) { return delay_buffer_frames(SR) <= 500000 && grid_memory_floats(SR) <= 1200000; }
 
-EX(note_on) void note_on(int note, float vel) {
+static void setf(voice *v) { v->f = 440 * powf(2, (v->p + v->det - 69) / 12.0f); }
+/* slide from one pitch to another, the same time whatever the distance */
+static void glide(voice *v, float from, float to, float n) {
+    v->p = to; v->gn = 0; if (n >= 1 && from != to) { v->gn = (int)n; v->p = from; v->dp = (to - from) / v->gn; } setf(v);
+}
+static float portn(int e) { return vport[e] > 0 ? .01f * powf(300, vport[e]) * SR : 0; }
+/* a new sound from its very start, on the voice that will be missed least */
+static voice *strike(int note, float vel, float from, float gn, float det, int grp, int j) {
     int b = 0; float best = 1e9f;
     for (int i = 0; i < NV; i++) {
-        float s = !V[i].on ? -2 : (V[i].note == note && V[i].eng == eng) ? -1 : V[i].stage == 3 ? V[i].env : 10 + V[i].age * 1e-6f;
+        float s = !V[i].on ? -2 : (!grp && V[i].note == note && V[i].eng == eng) ? -1 : V[i].stage >= 3 ? V[i].env : 10 + V[i].age * 1e-6f;
         if (s < best) best = s, b = i;
     }
     voice *v = &V[b];
-    if (SAMPLED(eng) && !(eng == DRUMS ? drmN : smpN)) return;
-    v->on = 1; v->tune = tune; v->note = note; v->eng = eng; v->stage = 0; v->age = clock_++; v->vel = vel; v->env = 0; v->fenv = 1; v->pos = 0;
-    v->f = 440 * powf(2, (note - 69) / 12.0f); v->lp = v->lp2 = v->s1 = v->s2 = v->held = v->hold = 0; v->ap[0] = v->ap[1] = v->ax[0] = v->ax[1] = 0;
-    for (int i = 0; i < 7; i++) v->ph[i] = eng == CLUSTER ? noise() * .5f + .5f : 0;
+    v->on = 1; v->tune = tune; v->note = note; v->eng = eng; v->stage = 0; v->age = clock_++; v->vel = v->velT = vel; v->env = 0; v->fenv = 1; v->pos = 0; v->grp = grp; v->det = det;
+    glide(v, from, note, gn); v->lp = v->lp2 = v->s1 = v->s2 = v->held = v->hold = 0; v->ap[0] = v->ap[1] = v->ax[0] = v->ax[1] = 0;
+    for (int i = 0; i < 7; i++) v->ph[i] = eng == CLUSTER || j ? noise() * .5f + .5f : 0;
     v->g = .5f; v->k = 1; v->w = 0; v->slot = ((note % 24) + 24) % 24;
     if (eng == STRING) {
         float per = SR / v->f, br = .08f + .9f * P[0][1], l = 0, av = 0; int n = (int)per; if (n > KS - 4) n = KS - 4;
@@ -123,23 +132,66 @@ EX(note_on) void note_on(int note, float vel) {
         for (int i = 0; i < n; i++) v->ks[i] = (v->ks[i] - av / n) * (1.6f - .6f * br);
         v->w = n;
     }
+    return v;
 }
-EX(note_off) void note_off(int n) { for (int i = 0; i < NV; i++) if (V[i].on && V[i].note == n && V[i].stage < 3 && V[i].eng != DRUMS) V[i].stage = 3; }
-EX(all_off) void all_off(void) { for (int i = 0; i < NV; i++) if (V[i].on) V[i].stage = 3; }
+#define MINE(v, e) ((v).on && (v).grp && (v).eng == (e) && (v).stage != 4)
+/* the pitch a new note slides from. Notes that start together (a chord) each slide from one note of the chord before */
+static float before(int e, int note) {
+    if (chT[e] != tick) { chT[e] = tick; chN[e][0] = chN[e][1]; for (int i = 0; i < 16; i++) chP[e][0][i] = chP[e][1][i]; chN[e][1] = 0; }
+    int k = chN[e][1]; if (k < 16) { chP[e][1][k] = note; chN[e][1] = k + 1; }
+    return chN[e][0] ? chP[e][0][k % chN[e][0]] : note;
+}
+/* one line at a time. The last key pressed wins; letting it go returns to the one still held */
+static void line(int note, float vel) {
+    int e = eng, m = vmode[e], tied = stn[e] > 0, n = m == 3 ? vnum[e] : 1, live = 0; float at = before(e, note), gn = m == 2 && !tied ? 0 : portn(e);
+    for (int i = 0; i < stn[e]; i++) if (stk[e][i] == note) { for (int j = i + 1; j < stn[e]; j++) stk[e][j - 1] = stk[e][j]; stn[e]--; break; }
+    if (stn[e] == 32) { for (int j = 1; j < 32; j++) stk[e][j - 1] = stk[e][j]; stn[e]--; }
+    stk[e][stn[e]++] = note;
+    for (int i = 0; i < NV; i++) if (MINE(V[i], e)) { live++; at = V[i].p; if (V[i].stage == 3) tied = 0; }
+    int same = live == n, bend_ = same && m == 2 && tied; /* legato: the sound goes on, only its pitch moves */
+    if (same && (bend_ || !(e == STRING || e == SAMPLER))) {
+        if (e == STRING && gn < 1) gn = .006f * SR;
+        for (int i = 0; i < NV; i++) if (MINE(V[i], e)) { voice *v = &V[i]; v->note = note; glide(v, v->p, note, gn); if (!bend_) { v->stage = 0; v->fenv = e == VAPOR ? v->fenv : 1; v->velT = vel * (n > 1 ? 1 / sqrtf((float)n) : 1); v->age = clock_++; } }
+        return;
+    }
+    for (int i = 0; i < NV; i++) if (MINE(V[i], e)) V[i].stage = 4; /* plucks and samples start again from the top, the old one steps aside in a few milliseconds */
+    for (int j = 0; j < n; j++) strike(note, n > 1 ? vel / sqrtf((float)n) : vel, at, gn, n > 1 ? (2.0f * j / (n - 1) - 1) * vdet[e] * vdet[e] * .6f : 0, 1, j);
+}
+EX(note_on) void note_on(int note, float vel) {
+    if (SAMPLED(eng) && !(eng == DRUMS ? drmN : smpN)) return;
+    if (vmode[eng]) { line(note, vel); return; }
+    float at = eng == DRUMS ? note : before(eng, note); strike(note, vel, at, eng == DRUMS ? 0 : portn(eng), 0, 0, 0);
+}
+EX(note_off) void note_off(int n) {
+    for (int i = 0; i < NV; i++) if (V[i].on && !V[i].grp && V[i].note == n && V[i].stage < 3 && V[i].eng != DRUMS) V[i].stage = 3;
+    for (int e = 0; e < NENG; e++) {
+        int k = stn[e] - 1; while (k >= 0 && stk[e][k] != n) k--; if (k < 0) continue;
+        int top = k == stn[e] - 1; for (int j = k + 1; j < stn[e]; j++) stk[e][j - 1] = stk[e][j]; stn[e]--; if (!top) continue;
+        float gn = portn(e); if (e == STRING && gn < 1) gn = .006f * SR;
+        for (int i = 0; i < NV; i++) if (MINE(V[i], e) && V[i].stage < 3) { if (stn[e]) { V[i].note = stk[e][stn[e] - 1]; glide(&V[i], V[i].p, V[i].note, gn); } else V[i].stage = 3; }
+    }
+}
+EX(all_off) void all_off(void) { for (int i = 0; i < NV; i++) if (V[i].on && V[i].stage < 3) V[i].stage = 3; for (int e = 0; e < NENG; e++) stn[e] = 0; }
+/* m: 0 poly, 1 mono, 2 legato, 3 unison. port: 0 none, then 10 ms to 3 s. det: how far apart the n voices of unison are */
+EX(set_voice) void set_voice(int e, int m, float port, float det, int n) {
+    if (e == DRUMS) return; vport[e] = port; vdet[e] = det; vnum[e] = n < 2 ? 2 : n > 7 ? 7 : n;
+    if (m != vmode[e]) { for (int i = 0; i < NV; i++) if (V[i].on && V[i].eng == e && V[i].stage < 3) V[i].stage = 3; stn[e] = 0; vmode[e] = m; }
+    if (m == 3) { int k = 0, c = 0; for (int i = 0; i < NV; i++) c += MINE(V[i], e); for (int i = 0; i < NV; i++) if (MINE(V[i], e) && c > 1) { V[i].det = (2.0f * k++ / (c - 1) - 1) * det * det * .6f; setf(&V[i]); } }
+}
 
 static const float RAT[12] = { .5f, 1, 1.5f, 2, 3, 3.5f, 4, 5, 6, 7, 9, 11 };
-static void run(voice *v, int n) {
+static void run(voice *v, int o, int n) {
     float *p = P[v->eng], f = v->f * bend, d = f / SR;
     float ia = 1 / (secs(ENV[0]) * SR), kd = expf(-4 / (secs(ENV[1]) * SR)), kr = expf(-5 / (secs(ENV[3]) * SR)), su = ENV[2];
     float a0 = p[0], a1 = p[1], a2 = p[2], a3 = p[3];
     float per = 0, damp = 0, fb = 0, c = 0, det[6], ratio = 0, idx = 0, fdb = 0, kf = 0, hstep = 1, q = 1;
-    float gs = 0, gp = 0, pw = .5f, kq = 0, g0 = v->g, *bus = v->eng == VAPOR ? VB : TL;
+    float gs = 0, gp = 0, pw = .5f, kq = 0, g0 = v->g, *bus = (v->eng == VAPOR ? VB : TL) + o;
     double inc = 0, end = 0; const float *src = 0; int st = 0; float lpk = 1;
     int nosc = 1;
     switch (v->eng) {
     case STRING: {
         damp = .55f * (1 - a1) * (1 - a1) + .015f; c = -.55f * a0 * a0;
-        float t60 = .15f * powf(80, a3); fb = powf(.001f, 1 / (t60 * f)); if (v->stage == 3) fb *= .985f;
+        float t60 = .15f * powf(80, a3); fb = powf(.001f, 1 / (t60 * f)); if (v->stage >= 3) fb *= .985f;
         per = SR / f - damp / (1 - damp) - 2 * (1 - c) / (1 + c) - 0; if (per < 2) per = 2; if (per > KS - 4) per = KS - 4; break; }
     case CLUSTER: nosc = 1 + (int)(a1 * 5.99f); for (int i = 0; i < 6; i++) det[i] = d * powf(2, (i ? ((i & 1) ? 1 : -1) * ((i + 1) / 2) * a0 * a0 * .35f : 0) / 12 * (1 + a3 * .5f * sn(lfo * (.6f + i * .17f))));
         cut(v, 90 * powf(180, a2) * (1 + a3 * .7f * sn(lfo * .5f)) + f * .5f, 1.1f); break;
@@ -156,7 +208,7 @@ static void run(voice *v, int n) {
     for (int i = 0; i < n; i++) {
         if (v->stage == 0) { v->env += ia; if (v->env >= 1) v->env = 1, v->stage = 1; }
         else if (v->stage == 1) v->env = su + (v->env - su) * kd;
-        else if (v->stage == 3) { v->env *= kr; if (v->env < .0004f) { v->on = 0; return; } }
+        else if (v->stage >= 3) { v->env *= v->stage == 4 ? .97f : kr; if (v->env < .0004f) { v->on = 0; return; } }
         float x = 0;
         switch (v->eng) {
         case STRING: {
@@ -164,7 +216,7 @@ static void run(voice *v, int n) {
             float y = v->ks[k & (KS - 1)] * (1 - fr) + v->ks[(k + 1) & (KS - 1)] * fr;
             v->lp += (1 - damp) * (y - v->lp); y = v->lp;
             for (int j = 0; j < 2; j++) { float o = c * y + v->ax[j] - c * v->ap[j]; v->ax[j] = y; v->ap[j] = o; y = o; }
-            float in = a2 * a2 * noise() * .12f * (v->stage == 3 ? 0 : 1);
+            float in = a2 * a2 * noise() * .12f * (v->stage >= 3 ? 0 : 1);
             v->ks[v->w & (KS - 1)] = sat(y * fb + in); v->w = v->w + 1; if (v->w > (1 << 20)) v->w -= 1 << 19; x = y * 3.6f; break; }
         case CLUSTER: for (int j = 0; j < nosc; j++) { float t = adv(&v->ph[j], det[j]); x += 2 * t - 1 - blep(t, det[j]); }
             x = svf(v, x) * (1.25f / sqrtf((float)nosc)) * .8f; break;
@@ -186,7 +238,7 @@ static void run(voice *v, int n) {
         default: { double r = st + v->pos; if (r >= end - 1) { v->on = 0; return; }
             int k = (int)r; float fr = (float)(r - k), e = (float)(end - r); x = src[k] * (1 - fr) + src[k + 1] * fr; if (e < 200) x *= e / 200; v->pos += inc;
             v->lp += lpk * (x - v->lp); x = v->lp; if (v->eng == DRUMS) { x *= dV[v->slot]; if (a3 > .01f) x = sat(x * (1 + a3 * 7)) * (1 - a3 * .4f); } } }
-        x *= v->vel * (v->eng == DRUMS ? .9f : v->env * .38f);
+        v->vel += (v->velT - v->vel) * .01f; x *= v->vel * (v->eng == DRUMS ? .9f : v->env * .38f);
         bus[i] += x;
     }
 }
@@ -204,7 +256,11 @@ EX(fx_run) void fx_run(int n) {
 }
 EX(render) void render(int n) {
     memset(TL, 0, sizeof TL); memset(VB, 0, sizeof VB); lfo += n / SR * 1.5f;
-    for (int i = 0; i < NV; i++) if (V[i].on) run(&V[i], n);
+    for (int i = 0; i < NV; i++) if (V[i].on) {
+        voice *v = &V[i]; int o = 0; /* a sliding note moves every 16 samples, about 2750 times a second */
+        while (v->on && v->gn > 0 && o < n) { int m = n - o < 16 ? n - o : 16; if (v->gn <= m) { v->gn = 0; v->p = v->note; } else { v->gn -= m; v->p += v->dp * m; } setf(v); run(v, o, m); o += m; }
+        if (v->on && o < n) run(v, o, n - o);
+    } tick++;
     int vap = 0; for (int i = 0; i < NV; i++) vap |= V[i].on && V[i].eng == VAPOR; if (vap) chtail = 1024; else if (chtail > 0) chtail -= n;
     for (int i = 0; i < n; i++) OL[i] = OR[i] = TL[i] + VB[i];
     if (chtail > 0) { /* stereo chorus: one short delay, swept in opposite directions left and right */

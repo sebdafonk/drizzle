@@ -67,6 +67,7 @@ class Drizzle extends AudioWorkletProcessor {
       case 'lfo': this.calm(m.e); this.lf[m.e] = m.v; break;
       case 'par': (this.P[m.e] ||= [])[m.i] = m.v; x.set_param(m.e, m.i, m.v); break;
       case 'env': x.set_env(m.i, m.v); break;
+      case 'voice': x.set_voice(m.e, m.v.m, m.v.port, m.v.det, m.v.n); break;
       case 'fx': this.F[m.e] = m.v; x.set_fx(m.e, ...m.v); break;
       case 'fxon': x.fx_on(m.e, m.on ? 1 : 0); break;
       case 'mfx': this.y.set_fx(m.e, ...m.v); break;

@@ -13,6 +13,7 @@ class Engine {
     std::vector<float> tab, bl, br;
     double ratio = 1, frac = 0; bool same = true;
     struct Wave { bool on = false, sync = true, key = false; float rate = .45f, amt = .5f; int shape = 0, dest = 0; } lf[8];
+    float vc[8][4] = {}; // portamento, detune, voices, mode
     float pb[8][8] = {}, fb[7][4] = {}; double clk = 0, bpm = 120, beats = 0; bool rolling = false; // knobs as set, free clock in seconds, tempo and place in the song
     float vol = .8f, volNow = .8f, bendSt = 0, mod = 0, vib = 0; int eng = 0; bool sus = false, down[128] = {}, wait[128] = {};
 public:
@@ -26,6 +27,7 @@ public:
         for (int i = 0; i < smpDefN && i < 44100 * 20; i++) c->smp[i] = smpPcm[i] / 32767.f * SMPGAIN;
         c->smp_len(1, kitN); c->smp_len(0, smpDefN);
         for (int i = 0; i < 24; i++) c->drum_slot(i, (int)KITSLOT[i][0], (int)KITSLOT[i][1], KITSLOT[i][2], KITSLOT[i][3]);
+        for (auto& o : vc) { o[1] = 30; o[2] = 4; }
         rate(44100);
     }
     void rate(double sr) {
@@ -41,6 +43,7 @@ public:
     void lfo(int e, int k, float v) { calm(e); Wave& o = lf[e]; const int n = (int)(v + .5f); switch (k) { case 0: o.on = n; break; case 1: o.sync = n; break; case 2: o.key = n; break; case 3: o.rate = v / 100; break; case 4: o.amt = v / 100; break; case 5: o.shape = n; break; case 6: o.dest = n; break; } }
     void song(double tempo, bool play, double beat) { bpm = tempo > 1 ? tempo : 120; rolling = play; beats = beat; }
     void param(int e, int i, float v) { pb[e][i] = v; c->set_param(e, i, v); }
+    void voice(int e, int k, float v) { float* o = vc[e]; o[k] = v; c->set_voice(e, (int)(o[3] + .5f), o[0] / 100, o[1] / 100, (int)(o[2] + .5f)); }
     void env(int i, float v) { c->set_env(i, v); }
     void fx(int e, const float* v) { for (int i = 0; i < 4; i++) fb[e][i] = v[i]; c->set_fx(e, v[0], v[1], v[2], v[3]); }
     void fxOn(int e, bool on) { if ((c->fxon[e] != 0) != on) c->fx_on(e, on); }

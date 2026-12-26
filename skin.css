@@ -34,10 +34,10 @@ nav{background:none;gap:7px;padding:0;margin-right:8px}nav button{padding:0 15px
 #screen::before,.glass::before,#reel::before,.card::before{inset:-18px -31px -39px -22px;border-width:35px 48px 55px 39px;border-image:url(skin/hw_bezel.png) 108 148 172 120 fill/35px 48px 55px 39px stretch}
 #screen.sq+#dials{display:none}
 /* inside a screen the buttons are drawn, not moulded */
-.top button::before,#sqm button::before,#sqc button::before,#lbar button::before,#lbar button::after,.card .opt button::before,.top button::after,#sqm button::after,#sqc button::after,.card .opt button::after{display:none}
-.top button,#sqm button,#sqc button,#lbar button,.card .opt button{background:var(--sc)!important;border-radius:7px!important;box-shadow:inset 0 0 0 1px #ffffff1c!important;text-shadow:none}
+.top button::before,#sqm button::before,#sqc button::before,:is(#lbar,#vbar) button::before,:is(#lbar,#vbar) button::after,.card .opt button::before,.top button::after,#sqm button::after,#sqc button::after,.card .opt button::after{display:none}
+.top button,#sqm button,#sqc button,:is(#lbar,#vbar) button,.card .opt button{background:var(--sc)!important;border-radius:7px!important;box-shadow:inset 0 0 0 1px #ffffff1c!important;text-shadow:none}
 .top button[aria-pressed=true],#sqm button[aria-pressed=true],#sqc button[aria-pressed=true]{background:var(--ac)!important;color:#0A0B0C!important}
-.card .opt button[aria-pressed=true],#lbar button[aria-pressed=true]{background:#57EFA4!important;color:#0A0B0C!important}
+.card .opt button[aria-pressed=true],:is(#lbar,#vbar) button[aria-pressed=true]{background:#57EFA4!important;color:#0A0B0C!important}
 #dials{padding:0 6px 2px;flex:none}
 .dial{justify-content:center;gap:8px;padding:0}.dial svg,#ld .dial svg{overflow:visible;width:clamp(68px,11.5vh,104px)}
 .tk{stroke:#80828A;stroke-width:2.4}.tk.lit{stroke:var(--c);filter:drop-shadow(0 0 2.5px var(--c))}
@@ -95,7 +95,7 @@ footer{gap:10px}.card{width:auto}}
 [data-skin=light] :is(#screen,.glass,.card,#mini,#tfx,.hd .v,.hd .p,input[type=search]){--ink:#E9E6DE;--soft:#BFC2C7;--mut:#A4A7AD}
 [data-skin=light] :is(#tfb button,#pick){--ink:#0E0F11}
 [data-skin=light] button{text-shadow:0 1px 0 #FFF8}
-[data-skin=light] :is(.top button,#sqm button,#sqc button,#lbar button,.card .opt button,#mini,.hd .v,.hd .p){text-shadow:none}
+[data-skin=light] :is(.top button,#sqm button,#sqc button,:is(#lbar,#vbar) button,.card .opt button,#mini,.hd .v,.hd .p){text-shadow:none}
 [data-skin=light] button::before{border-image-source:url(skin/lt_key.png)}[data-skin=light] button:active:not(:disabled)::before{border-image-source:url(skin/lt_key_down.png)}
 [data-skin=light] button:disabled{color:#0E0F1160!important}[data-skin=light] :is(#screen,.glass,.card .opt) button:disabled{color:#E9E6DE50!important}
 /* lit keys: the label stays black, the face takes more of the colour */
@@ -129,3 +129,5 @@ footer{gap:10px}.card{width:auto}}
 #man .bar{display:flex;align-items:center;gap:10px;padding:14px 24px 16px;flex:none}#man .bar h2{font-size:24px;margin-right:8px}#man .bar button{padding:0 16px}
 #man .pages{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y pinch-zoom;display:flex;flex-direction:column;align-items:center;gap:18px;padding:6px 18px 30px;outline:none}#man img{width:min(100%,980px);height:auto;flex:none;background:#fff;border-radius:4px;box-shadow:0 4px 18px #0008}
 @media(max-width:900px){#more{display:flex;gap:5px}#man .bar{padding:10px 12px 12px;gap:7px}#man .bar h2{display:none}}
+/* six tabs, on the smaller iPads */
+@media(min-width:901px) and (max-width:1170px){#screen .top button{padding:0 8px;font-size:14px}#dials.words .dial b{font-size:14.5px}#dials.words .dial{gap:4px}}

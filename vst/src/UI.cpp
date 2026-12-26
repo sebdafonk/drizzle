@@ -45,10 +45,13 @@ class DrizzleUI : public UI {
     Box bEng(int i) const { return { 18, 72 + i * 53.f, 168, 48 }; }
     Box bFx(int i) const { return { 814 + (i % 2) * 106.f, 72 + (i / 2) * 106.f, 102, 101 }; }
     const Box scr { 195, 72, 610, 312 };
-    // pages: 0 sound, 1 mix (Vapor only), 2 envelope, 3 LFO
-    int tabs() const { return eng() == 7 ? 4 : 3; } int tabPage(int i) const { return tabs() == 4 ? i : i ? i + 1 : 0; }
-    Box bTab(int i) const { static const float WD[4] = { 66, 48, 86, 52 }; float x = bPre.x - 8; for (int j = tabs() - 1; j >= i; j--) x -= WD[tabPage(j)] + 4; return { x, scr.y + 14, WD[tabPage(i)], 40 }; }
+    // pages: 0 sound, 1 mix (Vapor only), 2 envelope, 3 LFO, 4 voice (all but Drums)
+    int tabs() const { return eng() == 7 ? 5 : eng() == 5 ? 3 : 4; } int tabPage(int i) const { static const int T[3][5] = { { 0, 1, 2, 4, 3 }, { 0, 2, 3 }, { 0, 2, 4, 3 } }; return T[eng() == 7 ? 0 : eng() == 5 ? 1 : 2][i]; }
+    void fixPage() { if ((page == 1 && eng() != 7) || (page == 4 && eng() == 5)) page = 0; }
+    Box bTab(int i) const { static const float WD[5] = { 66, 48, 86, 52, 60 }; float x = bPre.x - 8; for (int j = tabs() - 1; j >= i; j--) x -= WD[tabPage(j)] + 4; return { x, scr.y + 14, WD[tabPage(i)], 40 }; }
     Box bWave(int i) const { static const float X[3] = { 0, 60, 126 }, WD[3] = { 56, 62, 56 }; return { scr.x + scr.w - 20 - 182 + X[i], scr.y + 60, WD[i], 34 }; }
+    Box bMode(int i) const { static const float X[4] = { 0, 56, 118, 184 }; static const float WD[4] = { 52, 58, 62, 66 }; return { scr.x + scr.w - 20 - 250 + X[i], scr.y + 60, WD[i], 34 }; }
+    bool voicy() const { return page == 4 && fxed < 0; } int vp(int k) const { return vslot(eng()) + k; } int vv(int k) const { return (int)(val[vp(k)] + .5f); }
     const Box bPic { 211, 170, 578, 200 };
     bool wavy() const { return page == 3 && fxed < 0; } int lp(int k) const { return P_LFO + eng() * NLFO + k; } int lv_(int k) const { return (int)(val[lp(k)] + .5f); }
     // where the wave can go from here: volume, pitch, the knobs of this engine and of the effects that are on
@@ -56,8 +59,8 @@ class DrizzleUI : public UI {
     int destAt(int* L, int& n) const { n = dests(L); for (int i = 0; i < n; i++) if (L[i] == lv_(L_DEST)) return i; return 0; }
     void destName(char* s, size_t z) const { const int d = lv_(L_DEST); if (d < 2) snprintf(s, z, "%s", d ? "Pitch" : "Volume"); else if (d < 10) snprintf(s, z, "%s", d - 2 < ENG[eng()].n ? ENG[eng()].d[d - 2] : "None"); else snprintf(s, z, "%s %s", FXD[(d - 10) / 4].name, FXD[(d - 10) / 4].d[(d - 10) % 4]); }
     // a knob from 0 to 1, whatever it holds
-    float frac(int i) const { if (!wavy() || i < 2) return val[param(i)] / 100; if (i == 2) return (lv_(L_SHAPE) + .5f) / NLSHAPE; int L[NDEST], n; const int a = destAt(L, n); return (a + .5f) / n; }
-    void put(int i, float v) { v = std::max(0.f, std::min(1.f, v)); if (!wavy() || i < 2) { set(param(i), v * 100, false); return; } float q; if (i == 2) q = std::min(NLSHAPE - 1, (int)(v * NLSHAPE)); else { int L[NDEST]; const int n = dests(L); q = L[std::min(n - 1, (int)(v * n))]; } if (q != val[param(i)]) set(param(i), q, false); }
+    float frac(int i) const { if (voicy() && i > 1) return i == 2 ? (vv(V_NUM) - 1.5f) / 6 : (vv(V_MODE) + .5f) / 4; if (!wavy() || i < 2) return val[param(i)] / 100; if (i == 2) return (lv_(L_SHAPE) + .5f) / NLSHAPE; int L[NDEST], n; const int a = destAt(L, n); return (a + .5f) / n; }
+    void put(int i, float v) { v = std::max(0.f, std::min(1.f, v)); if (voicy() && i > 1) { const float q = i == 2 ? 2 + std::min(5, (int)(v * 6)) : std::min(3, (int)(v * 4)); if (q != val[param(i)]) set(param(i), q, false); return; } if (!wavy() || i < 2) { set(param(i), v * 100, false); return; } float q; if (i == 2) q = std::min(NLSHAPE - 1, (int)(v * NLSHAPE)); else { int L[NDEST]; const int n = dests(L); q = L[std::min(n - 1, (int)(v * n))]; } if (q != val[param(i)]) set(param(i), q, false); }
     void next(int i) { if (i == 2) set(lp(L_SHAPE), (lv_(L_SHAPE) + 1) % NLSHAPE); else { int L[NDEST], n; const int a = destAt(L, n); set(lp(L_DEST), L[(a + 1) % n]); } }
     const Box bPre { 685, 86, 100, 40 }, bVol { 760, 17, 262, 42 }, bSkin { 606, 16, 72, 44 }, bMan { 920, 390, 102, 46 }, bGive { 920, 444, 102, 46 }, bPrev { 176, 16, 44, 44 }, bNext { 448, 16, 44, 44 }, bName { 224, 16, 220, 44 }, bOu { 18, 502, 68, 66 }, bOd { 18, 594, 68, 66 };
     Box bDial(int i) const { return { scr.x + 14 + i * 146.f, scr.y + 324, 144, 94 }; }
@@ -66,11 +69,11 @@ class DrizzleUI : public UI {
     Box bBlack(int i) const { const float s = (KW + 5) / 14; return { KX + BK[i][0] * s - 2.5f - 31, KY, 62, 58 }; }
     Box bItem(int i) const { return { 70 + (i % 3) * 304.f, 132 + (i / 3) * 70.f, 292, 60 }; }
 
-    int param(int i) const { return fxed >= 0 ? P_FX + fxed * 4 + i : page == 3 ? lp(L_RATE + i) : page == 2 ? P_ENV + i : P_SYN + eng() * 4 + i + (page == 1 ? 4 : 0); }
-    const char* label(int i) const { static const char* LN[4] = { "Speed", "Amount", "Shape", "Destination" }; return fxed >= 0 ? FXD[fxed].d[i] : page == 3 ? LN[i] : page == 2 ? ENVN[i] : ENG[eng()].d[i + (page == 1 ? 4 : 0)]; }
+    int param(int i) const { return fxed >= 0 ? P_FX + fxed * 4 + i : page == 4 ? vp(i) : page == 3 ? lp(L_RATE + i) : page == 2 ? P_ENV + i : P_SYN + eng() * 4 + i + (page == 1 ? 4 : 0); }
+    const char* label(int i) const { static const char* LN[4] = { "Speed", "Amount", "Shape", "Destination" }, *VN[4] = { "Portamento", "Detune", "Voices", "Mode" }; return fxed >= 0 ? FXD[fxed].d[i] : page == 4 ? VN[i] : page == 3 ? LN[i] : page == 2 ? ENVN[i] : ENG[eng()].d[i + (page == 1 ? 4 : 0)]; }
     void set(int p, float v, bool gesture = true) { if (gesture) editParameter(p, true); val[p] = v; setParameterValue(p, v); if (gesture) editParameter(p, false); repaint(); }
     int preset() const { for (int i = 0; i < NPRESET; i++) { const Preset& q = FACT[i]; if (q.eng != eng()) continue; bool ok = true; for (int j = 0; j < ENG[q.eng].n; j++) ok &= fabsf(val[P_SYN + q.eng * 4 + j] - q.p[j] * 100) < .2f; for (int j = 0; j < 4; j++) ok &= fabsf(val[P_ENV + j] - q.env[j] * 100) < .2f; if (ok) return i; } return -1; }
-    void load(int i) { const Preset& q = FACT[(i + NPRESET) % NPRESET]; stopNote(); set(P_ENG, q.eng); for (int j = 0; j < ENG[q.eng].n; j++) set(P_SYN + q.eng * 4 + j, q.p[j] * 100); for (int j = 0; j < 4; j++) set(P_ENV + j, q.env[j] * 100); if (val[lp(L_ON)] > .5f) set(lp(L_ON), 0); fxed = -1; page = 0; menu = false; repaint(); }
+    void load(int i) { const Preset& q = FACT[(i + NPRESET) % NPRESET]; stopNote(); set(P_ENG, q.eng); for (int j = 0; j < ENG[q.eng].n; j++) set(P_SYN + q.eng * 4 + j, q.p[j] * 100); for (int j = 0; j < 4; j++) set(P_ENV + j, q.env[j] * 100); if (val[lp(L_ON)] > .5f) set(lp(L_ON), 0); if (q.eng != 5) for (int j = 0; j < NVOICE; j++) if (val[vp(j)] != VDEF[j]) set(vp(j), VDEF[j]); fxed = -1; page = 0; menu = false; repaint(); }
     void stopNote() { if (note >= 0) { sendNote(0, note, 0); note = -1; } }
     int keyAt(double x, double y, float& v) const { for (int i = 0; i < 10; i++) { const Box b = bBlack(i); if (b.in(x, y)) { v = (y - b.y) / b.h; return base + BK[i][1]; } } for (int i = 0; i < 14; i++) { const Box b = bWhite(i); if (b.in(x, y)) { v = (y - b.y) / b.h; return base + WK[i]; } } return -1; }
 
@@ -111,6 +114,9 @@ class DrizzleUI : public UI {
         beginPath(); moveTo(256, 354); bezierTo(256, 354, 142, 280, 142, 206); bezierTo(142, 180, 160, 164, 182, 164); bezierTo(214, 164, 240, 188, 256, 222); bezierTo(272, 188, 298, 164, 330, 164); bezierTo(352, 164, 370, 180, 370, 206); bezierTo(370, 280, 256, 354, 256, 354); closePath(); fillColor(hex(0xFF5C78)); fill(); restore();
     }
     void dial(int i) {
+        const bool idle = voicy() && (i == 1 || i == 2) && vv(V_MODE) != 3; if (idle) globalAlpha(.4f); dialFace(i); if (idle) globalAlpha(1);
+    }
+    void dialFace(int i) {
         const Box b = bDial(i); const int p = param(i); const float v = frac(i), cx = b.x + 44, cy = b.y + 50, D = 50; const int lamp = light ? DEEP[i] : KNOB[i], c = light ? ink() : lamp, lit = (int)(v * 10 + .5f);
         lineCap(BUTT); for (int t = 0; t <= 10; t++) { const float a = (135 + 27 * t) * .01745329f, ca = cosf(a), sa = sinf(a); for (int g = t <= lit ? 0 : 1; g < 2; g++) { beginPath(); moveTo(cx + ca * D * .68f, cy + sa * D * .68f); lineTo(cx + ca * D * .82f, cy + sa * D * .82f); strokeColor(t <= lit ? hex(lamp, g ? 1 : .28f) : hex(light ? 0x85888E : 0x80828A)); strokeWidth(g ? 2.3f : 6); stroke(); } }
         pic(light ? IMG_LT_KNOB : IMG_KNOB, cx, cy, D * 116 / 52);
@@ -119,7 +125,7 @@ class DrizzleUI : public UI {
             char s[48]; if (i == 0) { const float r = val[p] / 100; const double hz = .05 * pow(400, r); if (lv_(L_SYNC)) snprintf(s, 48, "%s", LRATE[std::min(NLRATE - 1, (int)(r * NLRATE))]); else snprintf(s, 48, hz < 1 ? "%.2f Hz" : "%.1f Hz", hz); } else if (i == 1) snprintf(s, 48, "%d", (int)(val[p] + .5f)); else if (i == 2) snprintf(s, 48, "%s", LSHAPE[std::min(NLSHAPE - 1, lv_(L_SHAPE))]); else destName(s, 48);
             fontFaceId(bd); fontSize(i == 1 ? 25 : 15.5f); fillColor(hex(c)); textLineHeight(1); if (i < 3) { textAlign(ALIGN_LEFT | ALIGN_MIDDLE); text(b.x + 92, b.y + 40, s, nullptr); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); text(b.x + 92, b.y + 54, label(i), nullptr); } else { textAlign(ALIGN_LEFT | ALIGN_TOP); textBox(b.x + 90, b.y + 34, 64, s, nullptr); } return;
         }
-        char s[8]; snprintf(s, 8, "%d", (int)(val[p] + .5f)); txt(b.x + 92, b.y + 40, s, 25, c); const char* n = label(i); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); textLineHeight(.95f); textBox(b.x + 92, b.y + 54, 57, n, nullptr);
+        char s[24]; if (voicy() && i == 0) { const double q = .01 * pow(300, val[p] / 100); if (val[p] <= 0) snprintf(s, 24, "Off"); else snprintf(s, 24, q < 1 ? "%.0f ms" : "%.1f s", q < 1 ? q * 1000 : q); } else if (voicy() && i == 3) snprintf(s, 24, "%s", VMODE[std::min(3, vv(V_MODE))]); else snprintf(s, 24, "%d", (int)(val[p] + .5f)); txt(b.x + 92, b.y + 40, s, voicy() && (i == 0 || i == 3) ? 15.5f : 25, c); const char* n = label(i); fontFaceId(md); fontSize(voicy() && i == 0 ? 12.3f : 14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); textLineHeight(.95f); textBox(b.x + 92, b.y + 54, 57, n, nullptr);
     }
 public:
     DrizzleUI() : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT) {
@@ -129,7 +135,7 @@ public:
         setGeometryConstraints(624, 408, true); const double s = getScaleFactor(); if (s > 1.01) setSize((uint)(W * s), (uint)(H * s)); if (Engine* e = en()) { hitAt = e->hitN; midiAt = e->midiN; }
     }
 protected:
-    void parameterChanged(uint32_t i, float v) override { if (i < P_COUNT) { val[i] = v; if (page == 1 && eng() != 7) page = 0; repaint(); } }
+    void parameterChanged(uint32_t i, float v) override { if (i < P_COUNT) { val[i] = v; fixPage(); repaint(); } }
     void uiIdle() override {
         now = clockS() - t0; if (now - last < .028) return; last = now;
         if (Engine* e = en()) {
@@ -156,10 +162,13 @@ protected:
             const int d = lv_(L_DEST); const float bs = d < 2 ? 0 : d < 10 ? val[P_SYN + e * 4 + std::min(d - 2, ENG[e].n - 1)] / 100 : val[P_FX + d - 10] / 100; Engine* q = en();
             save(); translate(bPic.x, bPic.y); lineCap(ROUND); lineJoin(ROUND); scenes.wave(this, bPic.w, bPic.h, q ? q->cycle.load() : now, lv_(L_ON), lv_(L_SYNC), val[lp(L_AMT)] / 100, lv_(L_SHAPE), d, bs); restore();
             for (int i = 0; i < 3; i++) { const bool on = lv_(i); box(bWave(i), 7, on ? 0x57EFA4 : SC); mid(bWave(i), i == 0 ? (on ? "On" : "Off") : i == 1 ? "Sync" : "Key", 15, on ? SCR : SI); }
+        } else if (voicy()) {
+            save(); translate(bPic.x, bPic.y); lineCap(ROUND); lineJoin(ROUND); scenes.voice(this, bPic.w, bPic.h, now, e, vv(V_MODE), val[vp(V_PORT)] / 100, val[vp(V_DET)] / 100, vv(V_NUM)); restore();
+            for (int i = 0; i < 4; i++) { const bool on = i == vv(V_MODE); box(bMode(i), 7, on ? 0x57EFA4 : SC); mid(bMode(i), VMODE[i], 15, on ? SCR : SI); }
         } else { float v[8] = {}; for (int i = 0; i < 8; i++) v[i] = fxed >= 0 ? (i < 4 ? val[P_FX + fxed * 4 + i] / 100 : 0) : i < ENG[e].n ? val[P_SYN + e * 4 + i] / 100 : 0;
           const Box s { scr.x + 16, scr.y + 60, scr.w - 32, 240 }; save(); scissor(s.x, s.y, s.w, s.h); translate(s.x, s.y); lineCap(ROUND); lineJoin(ROUND); scenes.draw(this, s.w, s.h, now, lv, e, fxed, v); restore(); }
         txt(scr.x + 20, scr.y + 35, fxed >= 0 ? FXD[fxed].name : ENG[e].name, 33, ac, ALIGN_LEFT | ALIGN_MIDDLE, false);
-        for (int i = 0; i < tabs(); i++) { static const char* T[4] = { "Sound", "Mix", "Envelope", "LFO" }; const bool on = fxed < 0 && tabPage(i) == page; box(bTab(i), 7, on ? ac : SC); mid(bTab(i), T[tabPage(i)], 15.5f, on ? SCR : SI); if (tabPage(i) == 3 && !on && lv_(L_ON)) { const Box b = bTab(i); beginPath(); roundedRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 6); strokeColor(hex(0x57EFA4)); strokeWidth(2); stroke(); } }
+        for (int i = 0; i < tabs(); i++) { static const char* T[5] = { "Sound", "Mix", "Envelope", "LFO", "Voice" }; const bool on = fxed < 0 && tabPage(i) == page; box(bTab(i), 7, on ? ac : SC); mid(bTab(i), T[tabPage(i)], 15.5f, on ? SCR : SI); if (!on && ((tabPage(i) == 3 && lv_(L_ON)) || (tabPage(i) == 4 && (vv(V_MODE) || val[vp(V_PORT)] > 0)))) { const Box b = bTab(i); beginPath(); roundedRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 6); strokeColor(hex(0x57EFA4)); strokeWidth(2); stroke(); } }
         box(bPre, 7, menu ? ac : SC); mid(bPre, "Presets", 15.5f, menu ? SCR : SI);
         for (int i = 0; i < 4; i++) dial(i);
         key(bOu); txt(bOu.x + 25, bOu.y + 32, "Oct", 15, ink(), ALIGN_CENTER | ALIGN_MIDDLE); tri(bOu.x + 51, bOu.y + 34, 7, 3, ink()); key(bOd); txt(bOd.x + 25, bOd.y + 32, "Oct", 15, ink(), ALIGN_CENTER | ALIGN_MIDDLE); tri(bOd.x + 51, bOd.y + 30, 7, 1, ink());
@@ -181,9 +190,10 @@ protected:
         if (bName.in(x, y)) { menu = !menu; repaint(); return true; }
         if (menu) { for (int i = 0; i < NPRESET; i++) if (bItem(i).in(x, y)) { load(i); return true; } menu = false; repaint(); return true; }
         if (bPre.in(x, y)) { menu = true; repaint(); return true; }
-        for (int i = 0; i < 8; i++) if (bEng(i).in(x, y)) { set(P_ENG, ORDER[i]); fxed = -1; if (page == 1) page = 0; return true; }
+        for (int i = 0; i < 8; i++) if (bEng(i).in(x, y)) { set(P_ENG, ORDER[i]); fxed = -1; fixPage(); return true; }
         for (int i = 0; i < 7; i++) if (bFx(i).in(x, y)) { const bool on = val[P_FXON + i] > .5f; if (!on) { set(P_FXON + i, 1); fxed = i; } else if (fxed != i) fxed = i; else { set(P_FXON + i, 0); fxed = -1; } repaint(); return true; }
         for (int i = 0; i < tabs(); i++) if (bTab(i).in(x, y)) { page = tabPage(i); fxed = -1; repaint(); return true; }
+        if (voicy()) for (int i = 0; i < 4; i++) if (bMode(i).in(x, y)) { set(vp(V_MODE), i); return true; }
         if (wavy()) { for (int i = 0; i < 3; i++) if (bWave(i).in(x, y)) { set(lp(i), lv_(i) ? 0 : 1); return true; } if (bPic.in(x, y)) { const double q = (x - bPic.x) / bPic.w; if (q < .22) set(lp(L_SYNC), lv_(L_SYNC) ? 0 : 1); else next(q < .76 ? 2 : 3); return true; } }
         for (int i = 0; i < 4; i++) if (bDial(i).in(x, y)) { const int p = param(i); if (clickK == p && now - clickT < .35) { set(p, DrizzlePlugin::def(p)); clickK = -1; return true; } clickK = p; clickT = now; drag = p; knob = i; dy = y; dx = x; dv = frac(i); editParameter(p, true); return true; }
         if (bOu.in(x, y)) { if (base < 101) base += 12; repaint(); return true; } if (bOd.in(x, y)) { if (base > 17) base -= 12; repaint(); return true; }
@@ -197,7 +207,7 @@ protected:
     }
     bool onScroll(const ScrollEvent& ev) override {
         const double x = (ev.pos.getX() - ox()) / k(), y = (ev.pos.getY() - oy()) / k(); if (menu) return false; const float d = ev.delta.getY() > 0 ? 2 : -2;
-        for (int i = 0; i < 4; i++) if (bDial(i).in(x, y)) { const int p = param(i); if (wavy() && i > 1) { editParameter(p, true); if (i == 2) put(2, frac(2) + (d > 0 ? 1.f : -1.f) / NLSHAPE); else { int L[NDEST], n; const int a = destAt(L, n); put(3, (std::max(0, std::min(n - 1, a + (d > 0 ? 1 : -1))) + .5f) / n); } editParameter(p, false); } else set(p, std::max(0.f, std::min(100.f, val[p] + d))); return true; } if (bVol.in(x, y)) { set(P_VOL, std::max(0.f, std::min(100.f, val[P_VOL] + d))); return true; } return false;
+        for (int i = 0; i < 4; i++) if (bDial(i).in(x, y)) { const int p = param(i); if (voicy() && i > 1) { const float lo = i == 2 ? 2 : 0, hi = i == 2 ? 7 : 3; set(p, std::max(lo, std::min(hi, val[p] + (d > 0 ? 1 : -1)))); } else if (wavy() && i > 1) { editParameter(p, true); if (i == 2) put(2, frac(2) + (d > 0 ? 1.f : -1.f) / NLSHAPE); else { int L[NDEST], n; const int a = destAt(L, n); put(3, (std::max(0, std::min(n - 1, a + (d > 0 ? 1 : -1))) + .5f) / n); } editParameter(p, false); } else set(p, std::max(0.f, std::min(100.f, val[p] + d))); return true; } if (bVol.in(x, y)) { set(P_VOL, std::max(0.f, std::min(100.f, val[P_VOL] + d))); return true; } return false;
     }
 };
 UI* createUI() { return new DrizzleUI(); }

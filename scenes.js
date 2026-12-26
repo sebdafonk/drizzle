@@ -178,5 +178,23 @@ self.Scenes = (() => {
         g.save(); g.translate(x, y); g.rotate(a); g.scale(s, s); area([[0, -48], [31, -8], [0, 0]], j ? LIL : SAF); area([[0, -48], [-31, -8], [0, 0]], j ? LIL : INK); area([[31, -8], [0, 46], [0, 0]], j ? LIL : LIL); area([[-31, -8], [0, 46], [0, 0]], j ? LIL : MDK); if (!j) { const T = range(9, (i) => [sin(t * 4 - i * .8) * (3 + i * 1.5), 46 + i * 10]); line(T, INK, 2); for (const i of [3, 5, 7]) area([[T[i][0] - 8, T[i][1] - 5], [T[i][0] + 8, T[i][1] + 5], [T[i][0] + 8, T[i][1] - 5], [T[i][0] - 8, T[i][1] + 5]], SAF); } g.restore(); } g.globalAlpha = 1;
     }];
 
-  return { pal: (eng, fx) => PAL[fx >= 0 ? 8 + fx : eng], draw(ctx, w, h, k, c) { g = ctx; W = w; H = h; t = c.t; lv = c.lv; hits = c.hits; v = c.v; [LIL, SAF, PIN, DK, MDK] = PAL[c.fx >= 0 ? 8 + c.fx : c.eng]; g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.beginPath(); g.roundRect(0, 0, W, H, 14); g.clip(); g.lineCap = g.lineJoin = 'round'; (c.fx >= 0 ? effects[c.fx] : engines[c.eng])(c); g.restore(); } };
+  // Voice page: five keys played one over the other (bars below), and what the synth makes of them. Portamento bends the way from one note to the next
+  function voices({ m, port, det, n, eng }) {
+    const X0 = W * .05, X1 = W * .95, N = 5, w = (X1 - X0) / (N + .45), LV = [1, 3, 0, 4, 2], top = H * .17, bot = H * .7, Y = (l) => bot - l / 4 * (bot - top), X = (q) => X0 + q * w, at = (t * .9) % (N + 1), gl = port > 0 ? .1 + port * .8 : 0;
+    const on = (i) => at >= i && at < i + 1.45, from = (i) => LV[max(0, i - 1)], stroke = (c, lw) => { g.strokeStyle = c; g.lineWidth = lw; g.stroke(); }, ease = (q) => q * q * (3 - 2 * q);
+    const lev = (i, q) => { const a = gl && i ? min(1, q / gl) : 1; return from(i) + (LV[i] - from(i)) * ease(a); }, AC = PAL[eng][0];
+    g.beginPath(); for (let l = 0; l < 5; l++) { g.moveTo(X0, Y(l)); g.lineTo(X1, Y(l)); } stroke('#1D1B33', 1);
+    for (let i = 0; i < N; i++) { g.fillStyle = on(i) ? LE : DIM; g.beginPath(); g.roundRect(X(i), H * .84 + (i % 2) * 11, w * 1.4, 6, 3); g.fill(); }
+    if (at < N + .45) { g.beginPath(); g.moveTo(X(at), top - 10); g.lineTo(X(at), H * .84 - 8); stroke(MID, 1); }
+    const lines = m === 3 ? n : 1, len = m ? 1 : 1.4, fan = (j) => lines > 1 ? (j / (lines - 1) * 2 - 1) * (3 + det * 20) : 0;
+    for (let i = 0; i < N; i++) {
+      const end = m && i === N - 1 ? 1.4 : m === 2 ? 1 : len - (m ? .07 : 0), lit = m ? at >= i && at < i + (i === N - 1 ? 1.4 : 1) : at >= i && at < i + 1.4;
+      for (let j = 0; j < lines; j++) { g.beginPath(); for (let k = 0; k <= 30; k++) { const q = k / 30 * end, y = Y(lev(i, q)) + fan(j); k ? g.lineTo(X(i + q), y) : g.moveTo(X(i), y); } stroke(lit ? AC : MID, lit ? 2.4 : 1.6); }
+      if (m === 2 && !gl && i) { g.beginPath(); g.moveTo(X(i), Y(from(i))); g.lineTo(X(i), Y(LV[i])); stroke(lit ? AC : MID, lit ? 2.4 : 1.6); }
+      if (m !== 2 || !i) for (let j = 0; j < lines; j++) drop(X(i), Y(lev(i, 0)) + fan(j) - 1, 6, lit ? AP : LE);
+    }
+    if (m && at < N + .4) { const i = min(N - 1, floor(at)), y = Y(lev(i, at - i)); g.fillStyle = INK; for (let j = 0; j < lines; j++) { g.beginPath(); g.arc(X(at), y + fan(j), 4, 0, TAU); g.fill(); } }
+    if (!m) for (let i = 0; i < N; i++) if (at >= i && at < i + 1.4) { g.fillStyle = INK; g.beginPath(); g.arc(X(at), Y(lev(i, at - i)), 4, 0, TAU); g.fill(); }
+  }
+  return { voice(ctx, w, h, k, c) { g = ctx; W = w; H = h; t = c.t; g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.lineCap = g.lineJoin = 'round'; voices(c); g.restore(); }, pal: (eng, fx) => PAL[fx >= 0 ? 8 + fx : eng], draw(ctx, w, h, k, c) { g = ctx; W = w; H = h; t = c.t; lv = c.lv; hits = c.hits; v = c.v; [LIL, SAF, PIN, DK, MDK] = PAL[c.fx >= 0 ? 8 + c.fx : c.eng]; g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.beginPath(); g.roundRect(0, 0, W, H, 14); g.clip(); g.lineCap = g.lineJoin = 'round'; (c.fx >= 0 ? effects[c.fx] : engines[c.eng])(c); g.restore(); } };
 })();
