@@ -8,7 +8,7 @@ class Drizzle extends AudioWorkletProcessor {
     this.x = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports;
     this.x.init();
     this.y = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports; this.y.init(); // a second copy, only for the effects on the tape's stereo output
-    this.TL = new Float32Array(this.y.memory.buffer, this.y.out_l(), 128); this.TR = new Float32Array(this.y.memory.buffer, this.y.out_r(), 128); this.mx = new Array(7).fill(false); this.mt = 0;
+    this.TL = new Float32Array(this.y.memory.buffer, this.y.out_l(), 128); this.TR = new Float32Array(this.y.memory.buffer, this.y.out_r(), 128); this.mx = new Array(7).fill(false); this.mt = 0; this.ms = DrizzleMaster.make(); // EQ before them, levels and drive after
     this.L = new Float32Array(this.x.memory.buffer, this.x.out_l(), 128);
     this.R = new Float32Array(this.x.memory.buffer, this.x.out_r(), 128);
     this.tr = Array.from({ length: NT }, () => ({ ch: new Array(SECS), g: 0.8, pan: 0, mute: false, solo: false, gl: 0.57, gr: 0.57, tl: 0.57, tR: 0.57 }));
@@ -72,6 +72,8 @@ class Drizzle extends AudioWorkletProcessor {
       case 'fxon': x.fx_on(m.e, m.on ? 1 : 0); break;
       case 'mfx': this.y.set_fx(m.e, ...m.v); break;
       case 'mfxon': this.mx[m.e] = m.on; this.y.fx_on(m.e, m.on ? 1 : 0); this.mt = 4096; break;
+      case 'meq': this.ms.eq(m.on, m.v); break;
+      case 'mout': this.ms.out(m.on, m.v); break;
       case 'bend': this.bd = m.v; break;
       case 'mod': this.md = m.v; break;
       case 'smp': { const n = Math.min(m.d.length, CH * 20); x.smp_len(m.drum, 0); new Float32Array(x.memory.buffer, x.smp_ptr(m.drum), n).set(m.d.subarray(0, n)); x.smp_len(m.drum, n);
@@ -213,7 +215,7 @@ class Drizzle extends AudioWorkletProcessor {
       }
       this.prev = m;
     }
-    if (this.mx.some(Boolean) || (this.mt -= N) > 0) this.y.fx_run(N);
+    this.ms.pre(TL, TR, N); if (this.mx.some(Boolean) || (this.mt -= N) > 0) this.y.fx_run(N); this.ms.post(TL, TR, N);
     for (let i = 0; i < N; i++) {
       let l = L[i] + TL[i], r = R[i] + TR[i]; if (i === hit) this.ck = 0;
       if (this.ck < 1500) { const s = Math.sin(this.ck * this.ckf * 2 * Math.PI / CH) * (1 - this.ck / 1500) ** 2 * 0.25; l += s; r += s; this.ck++; }

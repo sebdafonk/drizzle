@@ -2,7 +2,7 @@
 {
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)], SR = 44100, NT = 8, SECS = 360, BINS = 50;
 const el = (t, p = {}, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e; };
-const LFO = DrizzleLFO;
+const LFO = DrizzleLFO, MST = DrizzleMaster;
 const ENG = [
   { n: 'String', d: ['Tension', 'Brightness', 'Breath', 'Decay'], v: [.15, .55, 0, .62] },
   { n: 'Cluster', d: ['Spread', 'Voices', 'Filter', 'Motion'], v: [.45, .7, .6, .25] },
@@ -32,7 +32,7 @@ const FACT = [
 ].map(([name, eng, p, env]) => ({ name, eng, p, env }));
 // how each synth shares its voices. m: 0 poly, 1 mono, 2 legato, 3 unison
 const VOICES = ['Poly', 'Mono', 'Legato', 'Unison'], VFRESH = () => ({ m: 0, port: 0, det: .3, n: 4 });
-const S = { eng: 0, voice: ENG.map(VFRESH), lfo: ENG.map(LFO.fresh), P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), mon: FX.map(() => false), mfx: FX.map((e) => [...e.v]), oct: 0, scale: { r: 0, t: 0 }, chord: 0,
+const S = { eng: 0, voice: ENG.map(VFRESH), lfo: ENG.map(LFO.fresh), P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), mon: FX.map(() => false), mfx: FX.map((e) => [...e.v]), meq: { on: false, v: [...MST.EQ.v] }, mout: { on: false, v: [...MST.OUT.v] }, oct: 0, scale: { r: 0, t: 0 }, chord: 0,
   sq: { m: 0, rate: 3, swing: 0, gate: 1, len: 16, steps: [[48], [], [55], [], [60], [], [55], [58], [48], [], [55], [], [63], [], [60], []], drum: [0x1111, 0, 0x1010, 0, 0x5555, 0x4000, 0, 0], tune: [1, 0, 0x40, 0x400, 8, 0x1000, 0, 0x100], hold: false, dir: 0, oct: 0, fall: 0, chance: 0, bounce: 1, trig: 0, add: 0, mode: 0, pts: 0,
     line: Array.from({ length: 32 }, (_, i) => Math.round(7 + 5 * Math.sin(i / 32 * 6.283) + 2 * Math.sin(i / 32 * 18.85))),
     duo: Array.from({ length: 14 }, (_, k) => Array.from({ length: 16 }, (_, i) => [0x1111, 0x4949, 0x5555, 0x1121, 0x9292, 0x0505, 0x2525][k % 7] >> i & 1 ? (i % 8 === 6 ? 2 : i === 11 ? 3 : 1) : 0)) }, arm: 0, bpm: 92, click: false, loop: { on: false, a: 0, b: SR * 8 }, speed: 1,
@@ -97,7 +97,7 @@ const wake = () => { if (ctx && ctx.state !== 'running') { const p = ctx.resume(
 const asleep = () => { $('#wake').hidden = !node || ctx.state === 'running'; };
 for (const t of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(t, wake, true);
 async function boot() {
-  for (const f of ['lfo.js', 'worklet.js']) try { await ctx.audioWorklet.addModule(f); } catch (e) {
+  for (const f of ['lfo.js', 'master.js', 'worklet.js']) try { await ctx.audioWorklet.addModule(f); } catch (e) {
     const src = await (await fetch(f)).text(); await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
   const wasm = Uint8Array.from(atob(self.DRIZZLE_WASM), (c) => c.charCodeAt(0));
   node = new AudioWorkletNode(ctx, 'drizzle', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
@@ -111,7 +111,7 @@ async function boot() {
 }
 function sync() {
   send({ k: 'eng', e: S.eng }); S.P.forEach((p, e) => p.forEach((v, i) => send({ k: 'par', e, i, v }))); S.env.forEach((v, i) => send({ k: 'env', i, v }));
-  S.FX.forEach((v, e) => { send({ k: 'fx', e, v }); send({ k: 'fxon', e, on: S.fxon[e] }); }); S.mfx.forEach((v, e) => { send({ k: 'mfx', e, v }); send({ k: 'mfxon', e, on: S.mon[e] }); }); S.lfo.forEach((v, e) => send({ k: 'lfo', e, v })); S.voice.forEach((v, e) => send({ k: 'voice', e, v })); S.trk.forEach((v, t) => send({ k: 'trk', t, v }));
+  S.FX.forEach((v, e) => { send({ k: 'fx', e, v }); send({ k: 'fxon', e, on: S.fxon[e] }); }); S.mfx.forEach((v, e) => { send({ k: 'mfx', e, v }); send({ k: 'mfxon', e, on: S.mon[e] }); }); send({ k: 'meq', ...S.meq }); send({ k: 'mout', ...S.mout }); S.lfo.forEach((v, e) => send({ k: 'lfo', e, v })); S.voice.forEach((v, e) => send({ k: 'voice', e, v })); S.trk.forEach((v, t) => send({ k: 'trk', t, v }));
   send({ k: 'arm', t: S.arm }); send({ k: 'speed', v: S.speed }); send({ k: 'loop', ...S.loop }); send({ k: 'click', on: S.click, bpm: S.bpm }); seqSend();
 }
 function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
@@ -336,13 +336,15 @@ const go = (v) => { if (v === 'album') { if (playing || recording) send({ k: 'pl
 
 /* ---- tape screen ---- */
 const TRKC = ['#5A84FF', '#57EFA4', '#FF5266', '#CFCBFA', '#35A592', '#8E85DE', '#9DB4FF', '#FF98A3'];
-/* effects on the tape's stereo output: their own settings, apart from the ones on the synths */
+/* the master section, on the tape's stereo output: EQ, then the effects with their own settings, then Out (levels and drive) */
+const mstage = (d, key) => ({ ...d, on: () => S[key].on, val: () => S[key].v, flip: () => { S[key].on = !S[key].on; send({ k: key, ...S[key] }); }, tell: () => send({ k: key, ...S[key] }) });
+const MS = [mstage(MST.EQ, 'meq'), ...FX.map((f, e) => ({ ...f, on: () => S.mon[e], val: () => S.mfx[e], flip: () => { S.mon[e] = !S.mon[e]; send({ k: 'mfxon', e, on: S.mon[e] }); }, tell: () => send({ k: 'mfx', e, v: S.mfx[e] }) })), mstage(MST.OUT, 'mout')];
 let mfed = 0; $('#tfd').innerHTML = KNOBS; const mdials = $$('#tfd .dial');
-const mset = (i, v) => { S.mfx[mfed][i] = Math.max(0, Math.min(1, v)); send({ k: 'mfx', e: mfed, v: S.mfx[mfed] }); face(mdials[i], S.mfx[mfed][i], FX[mfed].d[i]); save(); };
-mdials.forEach((d, i) => turn(d, () => S.mfx[mfed][i], (v) => mset(i, v), () => FX[mfed].v[i]));
-FX.forEach((f, i) => $('#tfb').append(el('button', { textContent: f.n, onclick: () => { if (!S.mon[i] || mfed === i) S.mon[i] = !S.mon[i]; mfed = i; send({ k: 'mfxon', e: i, on: S.mon[i] }); ui(); } })));
-$('#mfx').onclick = () => { $('#tfx').hidden = !$('#tfx').hidden; if (S.mon.includes(true) && !S.mon[mfed]) mfed = S.mon.indexOf(true); ui(); };
-function mfxUi() { const n = S.mon.filter(Boolean).length, b = $('#mfx'); b.textContent = n ? 'Effects ' + n : 'Effects'; b.setAttribute('aria-pressed', n > 0); b.setAttribute('aria-expanded', !$('#tfx').hidden); [...$('#tfb').children].forEach((x, i) => { x.setAttribute('aria-pressed', S.mon[i]); x.classList.toggle('ed', i === mfed); }); mdials.forEach((d, i) => face(d, S.mfx[mfed][i], FX[mfed].d[i])); $('#tfd').classList.toggle('off', !S.mon[mfed]); }
+const mset = (i, v) => { const m = MS[mfed]; m.val()[i] = Math.max(0, Math.min(1, v)); m.tell(); face(mdials[i], m.val()[i], m.d[i]); save(); };
+mdials.forEach((d, i) => turn(d, () => MS[mfed].val()[i], (v) => mset(i, v), () => MS[mfed].v[i]));
+MS.forEach((m, i) => $('#tfb').append(el('button', { textContent: m.n, onclick: () => { if (!m.on() || mfed === i) m.flip(); mfed = i; ui(); } })));
+$('#mfx').onclick = () => { $('#tfx').hidden = !$('#tfx').hidden; if (!MS[mfed].on()) mfed = Math.max(0, MS.findIndex((m) => m.on())); ui(); };
+function mfxUi() { const n = MS.filter((m) => m.on()).length, b = $('#mfx'), now = MS[mfed]; b.textContent = n ? 'Master ' + n : 'Master'; b.setAttribute('aria-pressed', n > 0); b.setAttribute('aria-expanded', !$('#tfx').hidden); [...$('#tfb').children].forEach((x, i) => { x.setAttribute('aria-pressed', MS[i].on()); x.classList.toggle('ed', i === mfed); }); mdials.forEach((d, i) => face(d, now.val()[i], now.d[i])); $('#tfd').classList.toggle('off', !now.on()); }
 for (let t = 0; t < NT; t++) {
   const k = () => S.trk[t], upd = () => { send({ k: 'trk', t, v: { ...k() } }); ui(); };
   const setPan = (v) => { v = Math.max(-1, Math.min(1, v)); k().pan = Math.abs(v) < .06 ? 0 : Math.round(v * 100) / 100; upd(); };
@@ -569,14 +571,14 @@ const stamp = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'
 function tapeEnd() { let e = 0; for (const T of peaks) for (let c = SECS - 1; c >= 0; c--) if (T[c]) { let b = BINS - 1; while (b >= 0 && T[c][b] < 2) b--; if (b >= 0) { e = Math.max(e, c * SR + (b + 1) * SR / BINS); break; } } return e; }
 let xLoop = false; const span = () => xLoop ? [Math.floor(S.loop.a), Math.floor(S.loop.b)] : [0, tapeEnd()];
 async function halt() { if (playing || recording) { send({ k: 'play', on: false }); await new Promise((r) => setTimeout(r, 400)); } }
-function master() { // the effects of the tape output, on their own copy of the audio core. null when they are all off
-  if (!S.mon.includes(true)) return null; const env = { fmod: (a, b) => a % b, exp2: (a) => 2 ** a }; for (const k of ['sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'log2', 'atan', 'log10']) env[k] = Math[k];
+function master() { // the master section on its own copy of the audio core, as in the worklet. null when it is all off
+  if (!MS.some((m) => m.on())) return null; const ends = MST.make(), wet = S.mon.includes(true); ends.eq(S.meq.on, S.meq.v); ends.out(S.mout.on, S.mout.v); const env = { fmod: (a, b) => a % b, exp2: (a) => 2 ** a }; for (const k of ['sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'log2', 'atan', 'log10']) env[k] = Math[k];
   const x = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(self.DRIZZLE_WASM), (c) => c.charCodeAt(0))), { env }).exports; x.init(); S.mfx.forEach((v, e) => { x.set_fx(e, ...v); x.fx_on(e, S.mon[e] ? 1 : 0); });
   const A = new Float32Array(x.memory.buffer, x.out_l(), 128), B = new Float32Array(x.memory.buffer, x.out_r(), 128); for (let i = 0; i < 8; i++) { A.fill(0); B.fill(0); x.fx_run(128); }
-  return (L, R, a, b) => { for (let i = a; i < b; i += 128) { const n = Math.min(128, b - i); A.set(L.subarray(i, i + n)); B.set(R.subarray(i, i + n)); x.fx_run(n); L.set(A.subarray(0, n), i); R.set(B.subarray(0, n), i); } };
+  return (L, R, a, b) => { for (let i = a; i < b; i += 128) { const n = Math.min(128, b - i); A.set(L.subarray(i, i + n)); B.set(R.subarray(i, i + n)); ends.pre(A, B, n); if (wet) x.fx_run(n); ends.post(A, B, n); L.set(A.subarray(0, n), i); R.set(B.subarray(0, n), i); } };
 }
 async function mixdown(say) { // the same sums as the tape screen: volume, pan, mute, solo, effects and the output limiter
-  const fx = master(), [a, b0] = span(), tail = fx && !xLoop ? SR * 4 : 0, b = b0 + tail, f = Pack.sink(), solo = S.trk.some((k) => k.solo), G = S.trk.map((k) => { const g = !k.mute && (!solo || k.solo) ? k.g : 0, p = (k.pan + 1) * Math.PI / 4; return [g * Math.cos(p) * 1.3 / 32768, g * Math.sin(p) * 1.3 / 32768]; });
+  const fx = master(), [a, b0] = span(), tail = S.mon.includes(true) && !xLoop ? SR * 4 : 0, b = b0 + tail, f = Pack.sink(), solo = S.trk.some((k) => k.solo), G = S.trk.map((k) => { const g = !k.mute && (!solo || k.solo) ? k.g : 0, p = (k.pan + 1) * Math.PI / 4; return [g * Math.cos(p) * 1.3 / 32768, g * Math.sin(p) * 1.3 / 32768]; });
   const lim = (x) => { x *= .8; return x > 3 ? 1 : x < -3 ? -1 : x * (27 + x * x) / (27 + 9 * x * x); }; f.add(Pack.wavHead(b - a, 2));
   for (let c = Math.floor(a / SR); c * SR < b; c++) { const i0 = Math.max(0, a - c * SR), i1 = Math.min(SR, b - c * SR), L = new Float32Array(SR), R = new Float32Array(SR);
     for (let t = 0; t < NT; t++) { const [l, r] = G[t]; if (!l && !r) continue; const d = await second(t, c); if (d) for (let i = i0; i < i1; i++) { L[i] += d[i] * l; R[i] += d[i] * r; } }
@@ -630,13 +632,13 @@ async function openProject({ m, get }) {
   for (let t = 0; t < NT; t++) { say(`Opening the tape, track ${t + 1} of ${NT}…`); const at = m.tape[t] || [], d = at.length ? await get(`tape/${t + 1}.pcm`) : null; send({ k: 'write', t, first: true }); for (const [i, c] of at.entries()) { const x = d.slice(i * SR, (i + 1) * SR); if (x.length === SR && c < SECS) send({ k: 'write', t, c, d: x }, [x.buffer]); if (i % 20 === 0) await rest(); } send({ k: 'write', t, last: true }); }
   const have = new Set(lib.map((p) => p.sid || p.name + p.eng)), nw = []; for (const [n, p] of (m.lib || []).entries()) { if (have.has(p.sid || p.name + p.eng)) continue; if (p.sid) { const d = await get(`sounds/${p.sid}.pcm`); if (!d) continue; await putSound(p.sid, Float32Array.from(d, (v) => v / 32768)); } nw.push(p); if (n % 6 === 0) { say(`Opening the sounds, ${n + 1} of ${m.lib.length}…`); await rest(); } }
   lib = [...nw, ...lib]; put('kv', 'lib', lib); const f32 = async (n) => { const d = await get(n); return d && Float32Array.from(d, (v) => v / 32768); };
-  for (const k in S) if (k !== 'kit' && k !== 'smp' && m.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...m.state.sq } : m.state[k]; if (!m.state.lfo) S.lfo = ENG.map(LFO.fresh); if (!m.state.voice) S.voice = ENG.map(VFRESH); if (!m.state.mon) S.mon = FX.map(() => false); ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); if (!ENG[S.eng]) S.eng = 0;
+  for (const k in S) if (k !== 'kit' && k !== 'smp' && m.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...m.state.sq } : m.state[k]; if (!m.state.lfo) S.lfo = ENG.map(LFO.fresh); if (!m.state.voice) S.voice = ENG.map(VFRESH); if (!m.state.mon) S.mon = FX.map(() => false); if (!m.state.meq) S.meq = { on: false, v: [...MST.EQ.v] }; if (!m.state.mout) S.mout = { on: false, v: [...MST.OUT.v] }; ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); if (!ENG[S.eng]) S.eng = 0;
   const kd = m.kit && await f32('kit.pcm'), sd = m.smp && await f32('sample.pcm'), k0 = defaultKit(); S.kit = kd ? { d: kd, slots: m.kit.slots } : null; S.smp = sd ? { d: sd } : null; put('kv', 'kit', S.kit); put('kv', 'smp', S.smp); loadAudio(true, kd || k0.d, S.kit ? S.kit.slots : k0.slots); loadAudio(false, sd || defaultSample());
   fxed = -1; page = 'sound'; send({ k: 'seek', p: 0 }); sync(); seqSend(); ui(); stale(); say('Project opened.'); toast('Project opened');
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 a
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 b
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
