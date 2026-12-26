@@ -18,7 +18,7 @@
 <body data-view="play">
 <header>
   <h1><img class="mark" src="dafonk.svg" alt="DAFONK">Drizzle</h1>
-  <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button data-go="import">Import</button><button data-go="export">Export</button></nav>
+  <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button id="atab" data-go="album" hidden>Album</button><button data-go="import">Import</button><button data-go="export">Export</button></nav>
   <span class="grow"></span>
   <button id="skin" class="pill" aria-label="Skin: dark or light front">Skin</button>
   <button id="undo" class="pill" disabled>Undo</button>
@@ -51,10 +51,13 @@
       <button id="zoom">30 s</button>
     </div>
   </section>
+  <section id="v-album">
+    <div id="disc" class="glass"><canvas id="ac" aria-label="Album, sides A and B. Tap a side to choose it, tap or drag on its waveform to move. Play and Back to start act on that side."></canvas></div>
+  </section>
   <section id="v-import">
     <div class="card"><div><h2>Bring in an <span class="nb">OP-1</span> backup</h2><p>Choose a .zip file, or select the files copied from the device. Presets, drum kits and samples are added at once. Nothing leaves your iPad.</p></div>
       <div><p id="fname"></p><button id="pick">Choose files</button><input id="file" type="file" multiple hidden></div></div>
-    <div class="list"><div id="rows"></div><div class="foot"><p id="inote">Sounds go straight to Presets. The tape is optional: it goes to tracks 1 to 4 and replaces what is there.</p><button id="doit" disabled>Import tape</button></div></div>
+    <div class="list"><div id="rows"></div><div class="foot"><p id="inote">Sounds go straight to Presets. The tape is optional: it goes to tracks 1 to 4 and replaces what is there. The Album keeps its own screen.</p><button id="doit" disabled>Import tape</button></div></div>
   </section>
   <section id="v-export">
     <div class="card"><div><h2>Take your music with you</h2><p>Files are made on your iPad. Save them to Files, or send them to your computer with AirDrop or Mail.</p></div>

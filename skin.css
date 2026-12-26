@@ -15,8 +15,8 @@ button:active:not(:disabled){padding-top:3px}
 button:disabled{opacity:1;color:#E9E6DE50!important}
 button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px solid #fff;outline-offset:3px}
 /* a lit key: rim and halo outside, a little of the colour on its face */
-button[aria-pressed=true],nav button.now,.on.k,.on.w,.co.k,.co.w,[data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import],[data-view=export] [data-go=export],.mus .set{color:color-mix(in srgb,var(--g) 78%,#fff)!important;box-shadow:0 0 0 3.5px var(--g),0 0 16px 3px color-mix(in srgb,var(--g) 65%,transparent)}
-button[aria-pressed=true]::after,[data-view=play] [data-go=play]::after,[data-view=tape] [data-go=tape]::after,[data-view=import] [data-go=import]::after,[data-view=export] [data-go=export]::after,.mus .set::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:10px;background:color-mix(in srgb,var(--g) 17%,transparent);box-shadow:0 0 0 1.6px var(--g),0 0 13px color-mix(in srgb,var(--g) 60%,transparent);pointer-events:none}
+button[aria-pressed=true],nav button.now,.on.k,.on.w,.co.k,.co.w,[data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=album] [data-go=album],[data-view=import] [data-go=import],[data-view=export] [data-go=export],.mus .set{color:color-mix(in srgb,var(--g) 78%,#fff)!important;box-shadow:0 0 0 3.5px var(--g),0 0 16px 3px color-mix(in srgb,var(--g) 65%,transparent)}
+button[aria-pressed=true]::after,[data-view=play] [data-go=play]::after,[data-view=tape] [data-go=tape]::after,[data-view=album] [data-go=album]::after,[data-view=import] [data-go=import]::after,[data-view=export] [data-go=export]::after,.mus .set::after{content:"";position:absolute;z-index:-1;inset:0;border-radius:10px;background:color-mix(in srgb,var(--g) 17%,transparent);box-shadow:0 0 0 1.6px var(--g),0 0 13px color-mix(in srgb,var(--g) 60%,transparent);pointer-events:none}
 
 /* top row */
 h1{color:var(--ink);cursor:pointer;margin-right:6px}
@@ -101,7 +101,7 @@ footer{gap:10px}.card{width:auto}}
 /* lit keys: the label stays black, the face takes more of the colour */
 [data-skin=light] :is(nav button,.pill,#engines button,#fx button,#tools button,#tfb button,dialog .opt button,.mus button,.hd .n,.hd .m,.hd .s,.hd .l,.act .go,.row>button,#doit,#go,.midi button):not(:disabled){color:#0E0F11!important}
 [data-skin=light] .card .opt button:not([aria-pressed=true]){color:#E9E6DE!important}
-[data-skin=light] :is([data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=import] [data-go=import],[data-view=export] [data-go=export],button[aria-pressed=true],.mus .set)::after{background:color-mix(in srgb,var(--g) 48%,transparent);box-shadow:0 0 0 2px var(--g),0 0 13px 1px var(--g)}
+[data-skin=light] :is([data-view=play] [data-go=play],[data-view=tape] [data-go=tape],[data-view=album] [data-go=album],[data-view=import] [data-go=import],[data-view=export] [data-go=export],button[aria-pressed=true],.mus .set)::after{background:color-mix(in srgb,var(--g) 48%,transparent);box-shadow:0 0 0 2px var(--g),0 0 13px 1px var(--g)}
 [data-skin=light]{--face:#BEC0C4;--vio:#8E6BFF;--amb:#FFAB45}
 [data-skin=light] .hd .n{text-decoration:underline 4px color-mix(in srgb,var(--t) 88%,#000);text-underline-offset:4px}
 [data-skin=light] #play{color:#0B8F45!important}[data-skin=light] #rec{color:#D3132B!important}[data-skin=light] #rec[aria-pressed=true]{color:#fff!important}
@@ -131,3 +131,7 @@ footer{gap:10px}.card{width:auto}}
 @media(max-width:900px){#more{display:flex;gap:5px}#man .bar{padding:10px 12px 12px;gap:7px}#man .bar h2{display:none}}
 /* six tabs, on the smaller iPads */
 @media(min-width:901px) and (max-width:1170px){#screen .top button{padding:0 8px;font-size:14px}#dials.words .dial b{font-size:14.5px}#dials.words .dial{gap:4px}}
+/* album: one more key at the top, so the row closes up a little */
+#disc{padding:6px;margin:4px 6px 4px 4px}nav button[hidden]{display:none}#rec:disabled svg{opacity:.3}
+@media(min-width:901px) and (max-width:1170px){.album header{gap:6px}.album h1{font-size:20px;gap:5px}.album nav{gap:4px}.album :is(nav button,.pill){padding:0 7px}.album .round{width:40px}.album .bpm span{width:64px}}
+@media(max-width:900px){.album header{gap:4px}.album nav{gap:4px}.album :is(nav button,.pill){padding:0 5px;font-size:14px}.album .round{width:38px}.album .bpm button{width:28px}.album .bpm span{width:58px}}
