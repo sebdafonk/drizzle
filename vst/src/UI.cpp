@@ -2,6 +2,7 @@
 #include "DistrhoUI.hpp"
 #include "Plugin.hpp"
 #include "scenes.hpp"
+#include "manual.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -58,7 +59,7 @@ class DrizzleUI : public UI {
     float frac(int i) const { if (!wavy() || i < 2) return val[param(i)] / 100; if (i == 2) return (lv_(L_SHAPE) + .5f) / NLSHAPE; int L[NDEST], n; const int a = destAt(L, n); return (a + .5f) / n; }
     void put(int i, float v) { v = std::max(0.f, std::min(1.f, v)); if (!wavy() || i < 2) { set(param(i), v * 100, false); return; } float q; if (i == 2) q = std::min(NLSHAPE - 1, (int)(v * NLSHAPE)); else { int L[NDEST]; const int n = dests(L); q = L[std::min(n - 1, (int)(v * n))]; } if (q != val[param(i)]) set(param(i), q, false); }
     void next(int i) { if (i == 2) set(lp(L_SHAPE), (lv_(L_SHAPE) + 1) % NLSHAPE); else { int L[NDEST], n; const int a = destAt(L, n); set(lp(L_DEST), L[(a + 1) % n]); } }
-    const Box bPre { 685, 86, 100, 40 }, bVol { 760, 17, 262, 42 }, bSkin { 606, 16, 72, 44 }, bPrev { 176, 16, 44, 44 }, bNext { 448, 16, 44, 44 }, bName { 224, 16, 220, 44 }, bOu { 18, 502, 68, 66 }, bOd { 18, 594, 68, 66 };
+    const Box bPre { 685, 86, 100, 40 }, bVol { 760, 17, 262, 42 }, bSkin { 606, 16, 72, 44 }, bMan { 920, 390, 102, 46 }, bGive { 920, 444, 102, 46 }, bPrev { 176, 16, 44, 44 }, bNext { 448, 16, 44, 44 }, bName { 224, 16, 220, 44 }, bOu { 18, 502, 68, 66 }, bOd { 18, 594, 68, 66 };
     Box bDial(int i) const { return { scr.x + 14 + i * 146.f, scr.y + 324, 144, 94 }; }
     static constexpr float KX = 96, KW = 926, KY = 502, KH = 158;
     Box bWhite(int i) const { const float s = (KW + 5) / 14; return { KX + i * s, KY + 62, s - 5, KH - 62 }; }
@@ -103,6 +104,12 @@ class DrizzleUI : public UI {
         for (int i = 0; i < 3; i++) { const float o = 6 + i * 24.f, r = 94 - i * 24.f; beginPath(); moveTo(o, o); lineTo(85, o); arc(85, 100, r, -1.5707963f, 1.5707963f, CW); lineTo(o, 200 - o); closePath(); strokeColor(hex(i == 1 ? 0xF0E6FF : 0xA974FF)); stroke(); }
         restore();
     }
+    // the DAFONK Donate icon, redrawn from ../donate.svg (512 x 512): keep the two the same
+    void donate(float x, float y, float size) {
+        save(); translate(x, y); scale(size / 512, size / 512); beginPath(); roundedRect(0, 0, 512, 512, 113); fillColor(hex(0x2B0D66)); fill();
+        beginPath(); moveTo(256, 424); bezierTo(256, 424, 84, 318, 84, 200); bezierTo(84, 146, 124, 108, 172, 108); bezierTo(208, 108, 240, 128, 256, 162); bezierTo(272, 128, 304, 108, 340, 108); bezierTo(388, 108, 428, 146, 428, 200); bezierTo(428, 318, 256, 424, 256, 424); closePath(); strokeColor(hex(0xA974FF)); strokeWidth(30); lineJoin(ROUND); stroke();
+        beginPath(); moveTo(256, 354); bezierTo(256, 354, 142, 280, 142, 206); bezierTo(142, 180, 160, 164, 182, 164); bezierTo(214, 164, 240, 188, 256, 222); bezierTo(272, 188, 298, 164, 330, 164); bezierTo(352, 164, 370, 180, 370, 206); bezierTo(370, 280, 256, 354, 256, 354); closePath(); fillColor(hex(0xFF5C78)); fill(); restore();
+    }
     void dial(int i) {
         const Box b = bDial(i); const int p = param(i); const float v = frac(i), cx = b.x + 44, cy = b.y + 50, D = 50; const int lamp = light ? DEEP[i] : KNOB[i], c = light ? ink() : lamp, lit = (int)(v * 10 + .5f);
         lineCap(BUTT); for (int t = 0; t <= 10; t++) { const float a = (135 + 27 * t) * .01745329f, ca = cosf(a), sa = sinf(a); for (int g = t <= lit ? 0 : 1; g < 2; g++) { beginPath(); moveTo(cx + ca * D * .68f, cy + sa * D * .68f); lineTo(cx + ca * D * .82f, cy + sa * D * .82f); strokeColor(t <= lit ? hex(lamp, g ? 1 : .28f) : hex(light ? 0x85888E : 0x80828A)); strokeWidth(g ? 2.3f : 6); stroke(); } }
@@ -112,7 +119,7 @@ class DrizzleUI : public UI {
             char s[48]; if (i == 0) { const float r = val[p] / 100; const double hz = .05 * pow(400, r); if (lv_(L_SYNC)) snprintf(s, 48, "%s", LRATE[std::min(NLRATE - 1, (int)(r * NLRATE))]); else snprintf(s, 48, hz < 1 ? "%.2f Hz" : "%.1f Hz", hz); } else if (i == 1) snprintf(s, 48, "%d", (int)(val[p] + .5f)); else if (i == 2) snprintf(s, 48, "%s", LSHAPE[std::min(NLSHAPE - 1, lv_(L_SHAPE))]); else destName(s, 48);
             fontFaceId(bd); fontSize(i == 1 ? 25 : 15.5f); fillColor(hex(c)); textLineHeight(1); if (i < 3) { textAlign(ALIGN_LEFT | ALIGN_MIDDLE); text(b.x + 92, b.y + 40, s, nullptr); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); text(b.x + 92, b.y + 54, label(i), nullptr); } else { textAlign(ALIGN_LEFT | ALIGN_TOP); textBox(b.x + 90, b.y + 34, 64, s, nullptr); } return;
         }
-        char s[8]; snprintf(s, 8, "%d", (int)(val[p] + .5f)); txt(b.x + 92, b.y + 40, s, 25, c); const char* n = label(i); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); textLineHeight(.95f); textBox(b.x + 92, b.y + 54, 62, n, nullptr);
+        char s[8]; snprintf(s, 8, "%d", (int)(val[p] + .5f)); txt(b.x + 92, b.y + 40, s, 25, c); const char* n = label(i); fontFaceId(md); fontSize(14); textAlign(ALIGN_LEFT | ALIGN_TOP); fillColor(hex(mut())); textLineHeight(.95f); textBox(b.x + 92, b.y + 54, 57, n, nullptr);
     }
 public:
     DrizzleUI() : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT) {
@@ -142,6 +149,8 @@ protected:
         txt(bVol.x - 4, 38, "Volume", 15, mut(), ALIGN_RIGHT | ALIGN_MIDDLE); { const float v = val[P_VOL] / 100, x = bVol.x + 16, w = bVol.w - 74; for (int i = 0; i <= 10; i++) { beginPath(); rect(x + w * i / 10 - .5f, 27, 1, 22); fillColor(hex(light ? 0x4A4D52 : 0x82848A)); fill(); } box({ x - 4, 35, w + 8, 6 }, 3, 0x050505); pic(IMG_FADER_CAP, x + w * v + 2.5f, 42, 34, 34 * 208.f / 132); char s[8]; snprintf(s, 8, "%d", (int)(val[P_VOL] + .5f)); txt(bVol.x + bVol.w - 6, 38, s, 16, ink(), ALIGN_RIGHT | ALIGN_MIDDLE); }
         for (int i = 0; i < 8; i++) { const Box b = bEng(i); const bool a = ORDER[i] == e; key(b, a ? vio() : -1); txt(b.x + 16, b.y + b.h / 2 - 1, ENG[ORDER[i]].name, 17, a ? on(vio()) : ink()); }
         for (int i = 0; i < 7; i++) { const Box b = bFx(i); const bool a = val[P_FXON + i] > .5f; key(b, a ? AMB : -1); if (i == fxed) { beginPath(); roundedRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, 12); strokeColor(hex(light ? 0x0E0F11 : 0xFFFFFF)); strokeWidth(1.4f); stroke(); } txt(b.x + 14, b.y + b.h / 2 - 1, FXD[i].name, 16, a ? on(AMB) : ink()); }
+        key(bMan); txt(bMan.x + 37, bMan.y + 22, "Manual", 15, ink()); key(bGive); donate(bGive.x + 10, bGive.y + 12, 20); txt(bGive.x + 37, bGive.y + 22, "Donate", 15, ink());
+        { const float x = bMan.x + 10, y = bMan.y + 12; beginPath(); moveTo(x + 10, y + 5.2f); bezierTo(x + 8, y + 3.6f, x + 5.3f, y + 3.2f, x + 2.5f, y + 3.4f); lineTo(x + 2.5f, y + 15.2f); bezierTo(x + 5.3f, y + 15, x + 8, y + 15.4f, x + 10, y + 17); bezierTo(x + 12, y + 15.4f, x + 14.7f, y + 15, x + 17.5f, y + 15.2f); lineTo(x + 17.5f, y + 3.4f); bezierTo(x + 14.7f, y + 3.2f, x + 12, y + 3.6f, x + 10, y + 5.2f); closePath(); moveTo(x + 10, y + 5.2f); lineTo(x + 10, y + 17); strokeColor(hex(ink())); strokeWidth(1.7f); lineJoin(ROUND); stroke(); }
         slices(IMG_BEZEL, scr, BPAD, BCUT); const int ac = scenes.pal(e, fxed, 0);
         if (wavy()) {
             const int d = lv_(L_DEST); const float bs = d < 2 ? 0 : d < 10 ? val[P_SYN + e * 4 + std::min(d - 2, ENG[e].n - 1)] / 100 : val[P_FX + d - 10] / 100; Engine* q = en();
@@ -168,6 +177,7 @@ protected:
         if (bPrev.in(x, y)) { const int p = preset(); load(p < 0 ? NPRESET - 1 : p - 1); return true; } if (bNext.in(x, y)) { load(preset() + 1); return true; }
         if (bVol.in(x, y)) { drag = P_VOL; editParameter(drag, true); vol(x); return true; }
         if (bSkin.in(x, y)) { light = !light; skinSave(light); repaint(); return true; }
+        if (!menu && bMan.in(x, y)) { openManual(getBundlePath()); return true; } if (!menu && bGive.in(x, y)) { openWeb("https://ko-fi.com/dafonk"); return true; }
         if (bName.in(x, y)) { menu = !menu; repaint(); return true; }
         if (menu) { for (int i = 0; i < NPRESET; i++) if (bItem(i).in(x, y)) { load(i); return true; } menu = false; repaint(); return true; }
         if (bPre.in(x, y)) { menu = true; repaint(); return true; }

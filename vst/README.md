@@ -20,3 +20,5 @@ The result is `bin/Drizzle.vst3`. Copy that folder to `C:\Program Files\Common F
 - `src/engine.hpp`: MIDI, sample rate conversion, output. `src/Plugin.cpp`: parameters (only add new ones at the end, saved projects depend on the order). `src/UI.cpp`: window. `src/scenes.hpp`: runs the drawings.
 
 Includes quickjs-ng d1593db5c1a9da7dd94911eaddfb91006b26fe42 (MIT) and the Familjen Grotesk font (OFL, `data/FONT-LICENSE.txt`). Effect cores: Bombest-Audio/op1-fx, unmodified.
+
+The Manual key opens the PDF in `Contents/Resources` (copied from `../manual` by `build-windows.sh`), or the one on the site. The Donate key opens ko-fi.com/dafonk; its icon is `../donate.svg`, redrawn in `src/UI.cpp`.

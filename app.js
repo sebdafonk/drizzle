@@ -151,7 +151,7 @@ ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, styl
 FX.forEach((f, i) => $('#fx').append(el('button', { textContent: f.n, onclick: () => { if (!S.fxon[i]) { S.fxon[i] = true; fxed = i; } else if (fxed !== i) fxed = i; else { S.fxon[i] = false; fxed = -1; } send({ k: 'fxon', e: i, on: S.fxon[i] }); ui(); } })));
 $$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; if (page === 'seq' && !sq.on) run(true); ui(); size(); });
 function ui() {
-  $$('#engines button').forEach((b, i) => b.setAttribute('aria-pressed', i === S.eng)); $$('#fx button').forEach((b, i) => { b.setAttribute('aria-pressed', S.fxon[i]); b.classList.toggle('ed', i === fxed); });
+  $$('#engines button').forEach((b, i) => b.setAttribute('aria-pressed', i === S.eng)); $$('#fx > button').forEach((b, i) => { b.setAttribute('aria-pressed', S.fxon[i]); b.classList.toggle('ed', i === fxed); });
   $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); if (page === 'tone' && S.eng !== 7) page = 'sound'; $('#tone').hidden = S.eng !== 7; $('#sname').textContent = cur().t; { const p = Scenes.pal(S.eng, fxed); $('#screen').style.setProperty('--ac', p[0]); $('#screen').style.setProperty('--hot', p[1]); } [0, 1, 2, 3].forEach(paint);
   $('#ma').textContent = `Track ${S.arm + 1} armed`; $('#bpm').textContent = S.bpm + ' bpm'; $('#click').setAttribute('aria-pressed', S.click); $('#loop').setAttribute('aria-pressed', S.loop.on); keysUi(); sqUi();
   $('#speed').value = S.speed * 100; $('#spv').textContent = '×' + S.speed.toFixed(2).replace(/0$/, ''); zoomUi(); mfxUi();
@@ -561,7 +561,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-26 a
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-26 b
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

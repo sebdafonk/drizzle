@@ -3,7 +3,7 @@ NAME = Drizzle
 DPF ?= dpf
 DPF_PATH = $(DPF)
 FILES_DSP = src/Plugin.cpp src/data.c $(wildcard src/core/*.c)
-FILES_UI = src/UI.cpp src/quickjs/quickjs.c src/quickjs/libregexp.c src/quickjs/libunicode.c src/quickjs/dtoa.c
+FILES_UI = src/UI.cpp src/manual.cpp src/quickjs/quickjs.c src/quickjs/libregexp.c src/quickjs/libunicode.c src/quickjs/dtoa.c
 DPF_BUILD_DIR = build
 DPF_TARGET_DIR = bin
 include $(DPF)/Makefile.plugins.mk

@@ -123,3 +123,9 @@ footer{gap:10px}.card{width:auto}}
 @media(max-width:900px){[data-skin=light] body{background-image:url(skin/lt_panel.png)}h1{font-size:0;gap:0;margin:0}header{gap:6px}nav{gap:5px}nav button,.pill{padding:0 8px;font-size:15px}.round{width:40px}.bpm{gap:4px}.bpm button{width:32px}.bpm span{width:62px;font-size:14px}}
 /* LFO page of the Play screen */
 #tabs .live:not([aria-pressed=true]){box-shadow:inset 0 0 0 2px #57EFA4!important}#dials.words .dial b{font-size:17px;line-height:1.1;max-width:86px}
+/* Manual and Donate, in the free place next to the effects, and the pages of the manual */
+#more{display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:0}#more button{display:flex;align-items:center;gap:7px;padding-left:11px!important;font-size:14px}#more svg,#more img{width:20px;height:20px;flex:none}
+#man{position:fixed;inset:0;z-index:6;display:flex;flex-direction:column;background:#1C1C1E;color:var(--ink)}#man[hidden]{display:none}#man{background:url(skin/panel.png) 50% 0/cover #1C1C1E}[data-skin=light] #man{background:url(skin/lt_panel.png) 50% 0/cover #CBCCCE}
+#man .bar{display:flex;align-items:center;gap:10px;padding:14px 24px 16px;flex:none}#man .bar h2{font-size:24px;margin-right:8px}#man .bar button{padding:0 16px}
+#man .pages{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y pinch-zoom;display:flex;flex-direction:column;align-items:center;gap:18px;padding:6px 18px 30px;outline:none}#man img{width:min(100%,980px);height:auto;flex:none;background:#fff;border-radius:4px;box-shadow:0 4px 18px #0008}
+@media(max-width:900px){#more{display:flex;gap:5px}#man .bar{padding:10px 12px 12px;gap:7px}#man .bar h2{display:none}}
