@@ -2,7 +2,7 @@
 
 Windows VST3 instrument with MIDI in, built from Drizzle's own audio core and drawings. GPL-3.0-only, like the rest (see `../LICENSE.txt`).
 
-It has the eight engines, seven effects and factory presets. Not in it yet: tape, sequencers, scales and chords, OP-1 import, own samples.
+It has the eight engines, seven effects, one LFO per engine (synced to the tempo of the host) and factory presets. Not in it yet: tape, sequencers, scales and chords, OP-1 import, own samples.
 
 ## Build
 From Linux, with `g++-mingw-w64-x86-64-posix`, Python 3 and Node:

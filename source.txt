@@ -35,7 +35,7 @@ typedef struct {
 static voice V[NV];
 static float P[NENG][8], ENV[4] = { .02f, .4f, .7f, .3f };
 static int eng, clock_, fxon[7];
-static float tune = 1, bend = 1, lfo, OL[128], OR[128], TL[128], TR[128], VB[128], chb[1024], chl, chr_, chm, chp, fxg[7], FXP[7][4];
+static float tune = 1, bend = 1, gain = 1, gainT = 1, lfo, OL[128], OR[128], TL[128], TR[128], VB[128], chb[1024], chl, chr_, chm, chp, fxg[7], FXP[7][4];
 static float smp[SMAX], drm[SMAX];
 static int smpN, drmN, dA[24], dB[24];
 static float dP[24], dV[24];
@@ -74,6 +74,9 @@ EX(set_env) void set_env(int i, float v) { ENV[i] = v; }
 /* pitch of the drums started from now on: the sequencer sets it, a drum already ringing keeps its own */
 EX(set_tune) void set_tune(float s) { tune = powf(2, s / 12); }
 EX(set_bend) void set_bend(float s) { bend = powf(2, s / 12); }
+
+/* volume of the synth before the effects, for the slow wave */
+EX(set_gain) void set_gain(float g) { gainT = g; }
 
 EX(set_fx) void set_fx(int e, float a, float b, float c, float d) {
     float *q = FXP[e]; q[0] = a; q[1] = b; q[2] = c; q[3] = d;
@@ -212,6 +215,7 @@ EX(render) void render(int n) {
             chl += .6f * (o[0] - chl); chr_ += .6f * (o[1] - chr_); float dry = 1 - chm * .25f; OL[i] = TL[i] + VB[i] * dry + chl * chm; OR[i] = TL[i] + VB[i] * dry + chr_ * chm;
         }
     }
+    if (gain != 1 || gainT != 1) for (int i = 0; i < n; i++) { gain += .012f * (gainT - gain); if (fabsf(gainT - gain) < 1e-5f) gain = gainT; OL[i] *= gain; OR[i] *= gain; }
     fx_run(n);
 }
 

@@ -10,5 +10,6 @@ const __g = { fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, global
   strokeRect(x, y, w, h) { N.beginPath(); N.roundRect(x, y, w, h, 0); this.stroke(); }, fillRect(x, y, w, h) { N.beginPath(); N.roundRect(x, y, w, h, 0); this.fill(); } };
 let __hits = []; const __pk = __PK__;
 globalThis.hit = (n, t) => { __hits.push({ n, t }); if (__hits.length > 24) __hits.shift(); };
+globalThis.lfo = (w, h, at, on, sync, amt, shape, dest, base) => { __g._s.length = 0; __g.globalAlpha = 1; const d = dest < 1 ? 'vol' : dest < 2 ? 'pitch' : 'p'; DrizzleLFO.draw(__g, w, h, { o: { on: on > 0, sync: sync > 0, amt, shape, dest: d }, at, wv: null, base, col: ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'][(dest - 2) & 3] }); };
 globalThis.pal = (e, f, i) => { const c = __col(Scenes.pal(e, f)[i]); return c[0] * 65536 + c[1] * 256 + c[2]; };
 globalThis.frame = (w, h, t, lv, eng, fx, ...v) => { while (__hits.length && t - __hits[0].t > 8) __hits.shift(); __g._s.length = 0; __g.globalAlpha = 1; Scenes.draw(__g, w, h, 1, { t, lv, hits: __hits, eng, fx, v, pk: __pk, len: 3, rate: (n) => 2 ** ((n - 60) / 12 + (v[0] - .5) * 2) }); };

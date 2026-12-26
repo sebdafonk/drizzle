@@ -2,6 +2,7 @@
 {
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)], SR = 44100, NT = 8, SECS = 360, BINS = 50;
 const el = (t, p = {}, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e; };
+const LFO = DrizzleLFO;
 const ENG = [
   { n: 'String', d: ['Tension', 'Brightness', 'Breath', 'Decay'], v: [.15, .55, 0, .62] },
   { n: 'Cluster', d: ['Spread', 'Voices', 'Filter', 'Motion'], v: [.45, .7, .6, .25] },
@@ -29,7 +30,7 @@ const FACT = [
   ['Soft lead', 3, [.35, .3, .6, .4], [.15, .5, .8, .4]], ['Hollow', 3, [1, .1, .5, .3], [.1, .6, .6, .5]], ['Pulse pad', 3, [.9, .8, .4, .8], [.65, .7, .8, .8]],
   ['Broken modem', 4, [.7, .5, .7, .6], [0, .5, .4, .3]], ['Chip lead', 4, [.2, 0, .5, 0], [.02, .5, .7, .2]], ['Metal drops', 4, [.4, .8, .1, .9], [0, .6, 0, .6]]
 ].map(([name, eng, p, env]) => ({ name, eng, p, env }));
-const S = { eng: 0, P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), mon: FX.map(() => false), mfx: FX.map((e) => [...e.v]), oct: 0, scale: { r: 0, t: 0 }, chord: 0,
+const S = { eng: 0, lfo: ENG.map(LFO.fresh), P: ENG.map((e) => [...e.v]), env: [.02, .6, .7, .4], fxon: FX.map(() => false), FX: FX.map((e) => [...e.v]), mon: FX.map(() => false), mfx: FX.map((e) => [...e.v]), oct: 0, scale: { r: 0, t: 0 }, chord: 0,
   sq: { m: 0, rate: 3, swing: 0, gate: 1, len: 16, steps: [[48], [], [55], [], [60], [], [55], [58], [48], [], [55], [], [63], [], [60], []], drum: [0x1111, 0, 0x1010, 0, 0x5555, 0x4000, 0, 0], tune: [1, 0, 0x40, 0x400, 8, 0x1000, 0, 0x100], hold: false, dir: 0, oct: 0, fall: 0, chance: 0, bounce: 1, trig: 0, add: 0, mode: 0, pts: 0,
     line: Array.from({ length: 32 }, (_, i) => Math.round(7 + 5 * Math.sin(i / 32 * 6.283) + 2 * Math.sin(i / 32 * 18.85))),
     duo: Array.from({ length: 14 }, (_, k) => Array.from({ length: 16 }, (_, i) => [0x1111, 0x4949, 0x5555, 0x1121, 0x9292, 0x0505, 0x2525][k % 7] >> i & 1 ? (i % 8 === 6 ? 2 : i === 11 ? 3 : 1) : 0)) }, arm: 0, bpm: 92, click: false, loop: { on: false, a: 0, b: SR * 8 }, speed: 1,
@@ -104,15 +105,14 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); setTimeout(asleep, 500); } }); setTimeout(asleep, 700);
   setInterval(() => { if (ctx.state === 'running' && !document.hidden && performance.now() - beat > 4000) toast('The sound engine is not answering. Reload the page: your tape is saved.'); }, 5000); beat = performance.now();
 }
-const LFO = DrizzleLFO, tracks = () => S.trk.forEach((k) => k.lfo = { ...LFO.fresh(), ...k.lfo }); // older saves have no waves
 function sync() {
   send({ k: 'eng', e: S.eng }); S.P.forEach((p, e) => p.forEach((v, i) => send({ k: 'par', e, i, v }))); S.env.forEach((v, i) => send({ k: 'env', i, v }));
-  S.FX.forEach((v, e) => { send({ k: 'fx', e, v }); send({ k: 'fxon', e, on: S.fxon[e] }); }); S.mfx.forEach((v, e) => { send({ k: 'mfx', e, v }); send({ k: 'mfxon', e, on: S.mon[e] }); }); tracks(); S.trk.forEach((v, t) => send({ k: 'trk', t, v }));
+  S.FX.forEach((v, e) => { send({ k: 'fx', e, v }); send({ k: 'fxon', e, on: S.fxon[e] }); }); S.mfx.forEach((v, e) => { send({ k: 'mfx', e, v }); send({ k: 'mfxon', e, on: S.mon[e] }); }); S.lfo.forEach((v, e) => send({ k: 'lfo', e, v })); S.trk.forEach((v, t) => send({ k: 'trk', t, v }));
   send({ k: 'arm', t: S.arm }); send({ k: 'speed', v: S.speed }); send({ k: 'loop', ...S.loop }); send({ k: 'click', on: S.click, bpm: S.bpm }); seqSend();
 }
 function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
 function hear(m) {
-  if (m.k === 'pos') { beat = performance.now(); pos = m.p; wv = m.w; dirty = true; }
+  if (m.k === 'pos') { beat = performance.now(); lph = m.x; pos = m.p; wv = m.w; dirty = true; }
   else if (m.k === 'chunk') { stale(); peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
   else if (m.k === 'state') { if (m.play && !playing) view.free = false; if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; $('#play').setAttribute('aria-pressed', playing); $('#rec').setAttribute('aria-pressed', recording); $('#rev').setAttribute('aria-pressed', rev); }
   else if (m.k === 'sq') { if (live()) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; m.ns.forEach(hit); light(); dirty = true; } }
@@ -123,8 +123,9 @@ function hear(m) {
 
 /* ---- play screen ---- */
 const cur = () => fxed >= 0 ? { d: FX[fxed].d, v: S.FX[fxed], t: FX[fxed].n } : page === 'env' && fxed < 0 ? { d: EN, v: S.env, t: ENG[S.eng].n, o: 0 } : { d: ENG[S.eng].d, v: S.P[S.eng], t: ENG[S.eng].n, o: page === 'tone' ? 4 : 0 };
-const now = (i) => { const c = cur(); return c.v[i + (c.o || 0)]; };
+const wavy = () => page === 'lfo' && fxed < 0, now = (i) => { if (wavy()) return lget(i); const c = cur(); return c.v[i + (c.o || 0)]; };
 function setVal(i, v) {
+  if (wavy()) { lset(i, v); return; }
   const c = cur(), k = i; i += c.o || 0; c.v[i] = Math.max(0, Math.min(1, v));
   if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
   paint(k); save();
@@ -135,7 +136,7 @@ const CAP = Array.from({ length: 97 }, (_, i) => { const a = i / 96 * 2 * Math.P
 const KNOBS = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="35" fill="none" stroke="#352F5C" stroke-width="2"/><circle class="arc" cx="38" cy="38" r="35" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(90 38 38)"/><g class="cap"><path d="${CAP}" fill="var(--c)"/><circle cx="38" cy="38" r="19" fill="none" stroke="#0A0B0C" stroke-opacity=".28" stroke-width="1.5"/><path d="M38 14.5C42 21 45 25 45 29a7 7 0 0 1-14 0C31 25 34 21 38 14.5Z" fill="#0A0B0C"/></g></svg><div><b></b><span></span></div></div>`).join(''); $('#dials').innerHTML = KNOBS;
 const dials = $$('#dials .dial');
 const face = (d, x, name) => { const n = Math.round(x * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = name; d.querySelector('.cap').setAttribute('transform', `rotate(${180 + 360 * x} 38 38)`); d.querySelector('.arc').setAttribute('stroke-dasharray', `${Math.max(.01, C * x)} ${C}`); d.setAttribute('aria-label', name); d.setAttribute('aria-valuenow', n); };
-function paint(i) { const c = cur(), d = dials[i]; i += c.o || 0; face(d, c.v[i], c.d[i]); }
+function paint(i) { if (wavy()) return; const c = cur(), d = dials[i]; i += c.o || 0; face(d, c.v[i], c.d[i]); }
 const turn = (d, get, set, home) => {
   let y = 0, x = 0, v = 0;
   d.onpointerdown = (e) => { d.setPointerCapture(e.pointerId); y = e.clientY; x = e.clientX; v = get(); };
@@ -143,7 +144,9 @@ const turn = (d, get, set, home) => {
   d.ondblclick = () => set(home());
   d.onkeydown = (e) => { const k = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02 }[e.key]; if (k) { e.preventDefault(); set(get() + k); } };
 };
-dials.forEach((d, i) => turn(d, () => now(i), (v) => setVal(i, v), () => fxed >= 0 ? FX[fxed].v[i] : page === 'env' ? [.02, .6, .7, .4][i] : ENG[S.eng].v[i + (cur().o || 0)]));
+dials.forEach((d, i) => turn(d, () => now(i), (v) => setVal(i, v), () => wavy() ? [.45, .5, 0, 0][i] : fxed >= 0 ? FX[fxed].v[i] : page === 'env' ? [.02, .6, .7, .4][i] : ENG[S.eng].v[i + (cur().o || 0)]));
+dials.slice(2).forEach((d, j) => { const down = d.onpointerdown, key = d.onkeydown; // on the LFO page, shape and destination move one whole name at a time
+  d.onpointerdown = (e) => { if (wavy()) lhold[j] = lmid(j); down(e); }; d.onkeydown = (e) => { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (wavy() && s) { e.preventDefault(); lpick(j, lat(j) + s); } else key(e); }; });
 ENG.forEach((e, i) => $('#engines').append(el('button', { textContent: e.n, style: 'order:' + [1, 2, 3, 4, 6, 7, 8, 5][i], onclick: () => { [...held.keys()].forEach(release); S.eng = i; fxed = -1; send({ k: 'eng', e: i }); seqSend(); ui(); } })));
 FX.forEach((f, i) => $('#fx').append(el('button', { textContent: f.n, onclick: () => { if (!S.fxon[i]) { S.fxon[i] = true; fxed = i; } else if (fxed !== i) fxed = i; else { S.fxon[i] = false; fxed = -1; } send({ k: 'fxon', e: i, on: S.fxon[i] }); ui(); } })));
 $$('#tabs button').forEach((b) => b.onclick = () => { page = b.dataset.p; fxed = -1; if (page === 'seq' && !sq.on) run(true); ui(); size(); });
@@ -152,7 +155,7 @@ function ui() {
   $$('#tabs button').forEach((b) => b.setAttribute('aria-pressed', fxed < 0 && b.dataset.p === page)); if (page === 'tone' && S.eng !== 7) page = 'sound'; $('#tone').hidden = S.eng !== 7; $('#sname').textContent = cur().t; { const p = Scenes.pal(S.eng, fxed); $('#screen').style.setProperty('--ac', p[0]); $('#screen').style.setProperty('--hot', p[1]); } [0, 1, 2, 3].forEach(paint);
   $('#ma').textContent = `Track ${S.arm + 1} armed`; $('#bpm').textContent = S.bpm + ' bpm'; $('#click').setAttribute('aria-pressed', S.click); $('#loop').setAttribute('aria-pressed', S.loop.on); keysUi(); sqUi();
   $('#speed').value = S.speed * 100; $('#spv').textContent = '×' + S.speed.toFixed(2).replace(/0$/, ''); zoomUi(); mfxUi();
-  $$('.hd').forEach((h, t) => { const k = S.trk[t]; h.children[0].setAttribute('aria-pressed', t === S.arm); h.children[1].setAttribute('aria-pressed', k.mute); h.children[2].setAttribute('aria-pressed', k.solo); h.children[3].style.setProperty('--p', k.g * 100 + '%'); h.children[3].textContent = k.g < .01 ? 'Off' : Math.round(20 * Math.log10(k.g)) + ' dB'; const p = Math.round(k.pan * 100), b = h.children[4]; b.style.setProperty('--x', 50 + p / 2 + '%'); b.textContent = p ? (p < 0 ? 'L' : 'R') + Math.abs(p) : 'C'; b.setAttribute('aria-valuenow', p); const w = h.children[5]; w.setAttribute('aria-pressed', !!k.lfo?.on); w.classList.toggle('ed', t === lt); }); lfoUi();
+  $$('.hd').forEach((h, t) => { const k = S.trk[t]; h.children[0].setAttribute('aria-pressed', t === S.arm); h.children[1].setAttribute('aria-pressed', k.mute); h.children[2].setAttribute('aria-pressed', k.solo); h.children[3].style.setProperty('--p', k.g * 100 + '%'); h.children[3].textContent = k.g < .01 ? 'Off' : Math.round(20 * Math.log10(k.g)) + ' dB'; const p = Math.round(k.pan * 100), b = h.children[4]; b.style.setProperty('--x', 50 + p / 2 + '%'); b.textContent = p ? (p < 0 ? 'L' : 'R') + Math.abs(p) : 'C'; b.setAttribute('aria-valuenow', p); }); lfoUi();
   dirty = true; save();
 }
 /* presets */
@@ -161,7 +164,7 @@ $('#dlg').onclick = (e) => { if (e.target === $('#dlg')) $('#dlg').close(); };
 async function usePreset(p) {
   [...held.keys()].forEach(release);
   if (p.sid) { const d = await getSound(p.sid); if (!d) { toast('The sound of this preset is missing. Import it again'); return; } if (p.eng === 5) S.kit = { d, slots: p.slots }; else S.smp = { d }; put('kv', p.eng === 5 ? 'kit' : 'smp', p.eng === 5 ? S.kit : S.smp); loadAudio(p.eng === 5, d, p.slots); }
-  S.eng = p.eng; S.P[p.eng] = ENG[p.eng].v.map((v, i) => p.p[i] ?? v); if (p.env) S.env = [...p.env]; if (p.fx) { S.fxon = FX.map((_, i) => i === p.fx[0] && p.fx[2]); S.FX[p.fx[0]] = [...p.fx[1]]; }
+  S.eng = p.eng; S.lfo[p.eng] = { ...LFO.fresh(), ...p.lfo }; S.P[p.eng] = ENG[p.eng].v.map((v, i) => p.p[i] ?? v); if (p.env) S.env = [...p.env]; if (p.fx) { S.fxon = FX.map((_, i) => i === p.fx[0] && p.fx[2]); S.FX[p.fx[0]] = [...p.fx[1]]; }
   fxed = -1; page = 'sound'; sync(); seqSend(); ui(); $('#dlg').close();
 }
 let shelfTab = 0;
@@ -172,7 +175,7 @@ function openPresets() {
     [...tabs.children].forEach((b, i) => b.setAttribute('aria-pressed', i === shelfTab)); count.textContent = a.length ? a.length + (a.length > 300 ? ' sounds, the first 300 are shown: search to narrow down' : a.length > 1 ? ' sounds' : ' sound') : 'Nothing here yet. Import an OP-1 backup to fill it.';
     l.replaceChildren(...a.slice(0, 300).map((p) => el('button', { onclick: () => usePreset(p) }, p.name, el('small', { textContent: ENG[p.eng].n + (p.op1 ? ', OP-1' + (p.dir ? ', ' + p.dir : '') : p.own ? ', yours' : '') })))); };
   TABS.forEach(([n], i) => tabs.append(el('button', { textContent: n, onclick: () => { shelfTab = i; draw(); } }))); find.oninput = draw; draw();
-  const saveB = el('button', { className: 'go', textContent: 'Save current sound', onclick: async () => { const n = lib.filter((p) => p.own).length + 1, p = { own: true, name: ENG[S.eng].n + ' ' + n, eng: S.eng, p: [...S.P[S.eng]], env: [...S.env] }, d = S.eng === 5 ? S.kit?.d : S.eng === 6 ? S.smp?.d : null;
+  const saveB = el('button', { className: 'go', textContent: 'Save current sound', onclick: async () => { const n = lib.filter((p) => p.own).length + 1, p = { own: true, name: ENG[S.eng].n + ' ' + n, eng: S.eng, p: [...S.P[S.eng]], env: [...S.env], lfo: { ...S.lfo[S.eng] } }, d = S.eng === 5 ? S.kit?.d : S.eng === 6 ? S.smp?.d : null;
     try { if (d) { p.sid = newId(); await putSound(p.sid, d); if (S.eng === 5) p.slots = S.kit.slots; } lib.unshift(p); put('kv', 'lib', lib); toast('Saved as ' + p.name); } catch (e) { toast('Not saved: ' + e.message); } $('#dlg').close(); } });
   const acts = [saveB]; if (lib.some((p) => p.op1)) { let sure = false; const rm = el('button', { textContent: 'Remove OP-1 sounds', onclick: () => { if (!sure) { sure = true; rm.textContent = 'Tap again to remove'; return; } dropSounds(lib.filter((p) => p.op1 && p.sid).map((p) => p.sid)); lib = lib.filter((p) => !p.op1); put('kv', 'lib', lib); $('#dlg').close(); toast('OP-1 sounds removed'); } }); acts.push(rm); }
   sheet('Presets', tabs, find, count, l, el('div', { className: 'act' }, ...acts, el('button', { textContent: 'Close', onclick: () => $('#dlg').close() })));
@@ -325,13 +328,12 @@ const go = (v) => { document.body.dataset.view = v; size(); dirty = true; if (v 
 
 /* ---- tape screen ---- */
 const TRKC = ['#5A84FF', '#57EFA4', '#FF5266', '#CFCBFA', '#35A592', '#8E85DE', '#9DB4FF', '#FF98A3'];
-let lt = -1; // the track whose wave is on screen, -1: the tape
 /* effects on the tape's stereo output: their own settings, apart from the ones on the synths */
 let mfed = 0; $('#tfd').innerHTML = KNOBS; const mdials = $$('#tfd .dial');
 const mset = (i, v) => { S.mfx[mfed][i] = Math.max(0, Math.min(1, v)); send({ k: 'mfx', e: mfed, v: S.mfx[mfed] }); face(mdials[i], S.mfx[mfed][i], FX[mfed].d[i]); save(); };
 mdials.forEach((d, i) => turn(d, () => S.mfx[mfed][i], (v) => mset(i, v), () => FX[mfed].v[i]));
 FX.forEach((f, i) => $('#tfb').append(el('button', { textContent: f.n, onclick: () => { if (!S.mon[i] || mfed === i) S.mon[i] = !S.mon[i]; mfed = i; send({ k: 'mfxon', e: i, on: S.mon[i] }); ui(); } })));
-$('#mfx').onclick = () => { $('#tfx').hidden = !$('#tfx').hidden; lt = -1; if (S.mon.includes(true) && !S.mon[mfed]) mfed = S.mon.indexOf(true); ui(); };
+$('#mfx').onclick = () => { $('#tfx').hidden = !$('#tfx').hidden; if (S.mon.includes(true) && !S.mon[mfed]) mfed = S.mon.indexOf(true); ui(); };
 function mfxUi() { const n = S.mon.filter(Boolean).length, b = $('#mfx'); b.textContent = n ? 'Effects ' + n : 'Effects'; b.setAttribute('aria-pressed', n > 0); b.setAttribute('aria-expanded', !$('#tfx').hidden); [...$('#tfb').children].forEach((x, i) => { x.setAttribute('aria-pressed', S.mon[i]); x.classList.toggle('ed', i === mfed); }); mdials.forEach((d, i) => face(d, S.mfx[mfed][i], FX[mfed].d[i])); $('#tfd').classList.toggle('off', !S.mon[mfed]); }
 for (let t = 0; t < NT; t++) {
   const k = () => S.trk[t], upd = () => { send({ k: 'trk', t, v: { ...k() } }); ui(); };
@@ -345,8 +347,7 @@ for (let t = 0; t < NT; t++) {
     el('button', { className: 'v', ariaLabel: 'Volume and pan, track ' + (t + 1), onclick: () => {
       const r = (n, min, max, v, f) => { const i = el('input', { type: 'range', min, max }); i.value = v; i.oninput = () => { f(+i.value); upd(); }; return el('label', {}, el('span', { textContent: n }), i); };
       sheet('Track ' + (t + 1), r('Volume', 0, 125, k().g * 100, (v) => k().g = v / 100), r('Pan', -100, 100, k().pan * 100, (v) => k().pan = Math.abs(v) < 6 ? 0 : v / 100),
-        el('div', { className: 'act' }, el('button', { textContent: 'Erase track', onclick: () => { send({ k: 'clear', t }); $('#dlg').close(); toast(`Track ${t + 1} erased. Undo brings it back`); } }), el('button', { className: 'go', textContent: 'Done', onclick: () => $('#dlg').close() }))); } }), pan,
-    el('button', { className: 'l', textContent: 'LFO', ariaLabel: 'Wave of track ' + (t + 1), onclick: () => { if (lt === t) lt = -1; else { lt = t; if (!k().lfo.on) { k().lfo.on = true; upd(); } } $('#tfx').hidden = true; ui(); size(); } })));
+        el('div', { className: 'act' }, el('button', { textContent: 'Erase track', onclick: () => { send({ k: 'clear', t }); $('#dlg').close(); toast(`Track ${t + 1} erased. Undo brings it back`); } }), el('button', { className: 'go', textContent: 'Done', onclick: () => $('#dlg').close() }))); } }), pan));
 }
 const loopSend = () => { send({ k: 'loop', ...S.loop }); ui(); };
 $('#loop').onclick = () => { S.loop.on = !S.loop.on; loopSend(); };
@@ -373,48 +374,30 @@ const barLen = () => SR * 240 / S.bpm; let ghost = null; // ghost: where the cur
   c.onpointercancel = () => { if (mv) { mv = null; return; } ghost = null; if (drag && !grab) loopSend(); drag = false; dirty = true; };
   c.onpointerup = (e) => { if (mv) { mv = null; return; } if (drag && !grab) loopSend(); else { pos = start(P(e)); ghost = null; dirty = true; send({ k: 'seek', p: pos }); if (drag) return; const r = c.getBoundingClientRect(), t = Math.floor((e.clientY - r.top) / r.height * NT); if (t !== S.arm && t >= 0 && t < NT && !recording) { S.arm = t; send({ k: 'arm', t }); ui(); } } }; }
 
-/* ---- one wave per track: speed, amount, shape, destination ---- */
-$('#ld').innerHTML = KNOBS; const ldials = $$('#ld .dial'), LK = ['rate', 'amt', 'shape', 'dest'], LN = ['Speed', 'Amount', 'Shape', 'Destination'], LL = [null, null, LFO.SHAPES, LFO.DESTS], lo = () => S.trk[lt].lfo;
-const lfoSend = () => { send({ k: 'trk', t: lt, v: { ...S.trk[lt] } }); ui(); };
-const lget = (i) => LL[i] ? lfine[i] : lo()[LK[i]], lfine = [0, 0, 0, 0], lset = (i, v) => { v = Math.max(0, Math.min(1, v)); if (LL[i]) { lfine[i] = v; lo()[LK[i]] = Math.min(LL[i].length - 1, Math.floor(v * LL[i].length)); } else lo()[LK[i]] = v; lfoSend(); };
-ldials.forEach((d, i) => { turn(d, () => lget(i), (v) => lset(i, v), () => LL[i] ? 0 : LFO.fresh()[LK[i]]); if (!LL[i]) return; const down = d.onpointerdown; // shape and destination move one whole name at a time
-  d.onpointerdown = (e) => { lfine[i] = (lo()[LK[i]] + .5) / LL[i].length; down(e); }; d.onkeydown = (e) => { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (s) { e.preventDefault(); lset(i, (lo()[LK[i]] + .5 + s) / LL[i].length); } }; });
-const lnext = (i) => { lo()[LK[i]] = (lo()[LK[i]] + 1) % LL[i].length; lfoSend(); }, lspeed = (o) => { if (o.sync) return LFO.rateOf(o)[0]; const h = LFO.hz(o, S.bpm); return h.toFixed(h < 1 ? 2 : 1) + ' Hz'; };
+/* ---- LFO page: speed, amount, shape, destination. Every synth has its own wave ---- */
+let lph = 0; const lo = () => S.lfo[S.eng], lhold = [0, 0];
+// where the wave can go: the volume, the pitch, every dial of the synth and of the effects that are on
+const ldest = () => { const L = [['vol', 'Volume'], ['pitch', 'Pitch'], ...ENG[S.eng].d.map((n, i) => ['p' + i, n])]; FX.forEach((f, e) => { if (S.fxon[e] || lo().dest.startsWith('f' + e)) f.d.forEach((n, i) => L.push([`f${e}.${i}`, f.n + ' ' + n.toLowerCase()])); }); return L; };
+const llen = (j) => j ? ldest().length : LFO.SHAPES.length, lat = (j) => j ? Math.max(0, ldest().findIndex((x) => x[0] === lo().dest)) : lo().shape, lmid = (j) => (lat(j) + .5) / llen(j);
+const lfoSend = () => { send({ k: 'lfo', e: S.eng, v: { ...lo() } }); ui(); }, lpick = (j, n) => { n = Math.max(0, Math.min(llen(j) - 1, n)); if (j) lo().dest = ldest()[n][0]; else lo().shape = n; lfoSend(); };
+const lget = (i) => i < 2 ? lo()[i ? 'amt' : 'rate'] : lhold[i - 2], lset = (i, v) => { v = Math.max(0, Math.min(1, v)); if (i < 2) { lo()[i ? 'amt' : 'rate'] = v; lfoSend(); } else { lhold[i - 2] = v; lpick(i - 2, Math.floor(v * llen(i - 2))); } };
+const lspeed = (o) => { if (o.sync) return LFO.rateOf(o)[0]; const h = LFO.hz(o, S.bpm); return h.toFixed(h < 1 ? 2 : 1) + ' Hz'; };
 function lfoUi() {
-  const on = lt >= 0; $('#lfo').hidden = !on; $('#lc').style.display = on ? 'none' : ''; if (!on || !lo()) return; const o = lo(); $('#lname').textContent = 'LFO ' + (lt + 1); $('#lname').style.color = TRKC[lt];
-  $('#lon').setAttribute('aria-pressed', o.on); $('#lon').textContent = o.on ? 'On' : 'Off'; $('#lsync').setAttribute('aria-pressed', o.sync);
-  ldials.forEach((d, i) => { face(d, LL[i] ? (o[LK[i]] + .5) / LL[i].length : o[LK[i]], LN[i]); const s = i === 0 ? lspeed(o) : LL[i] ? LL[i][o[LK[i]]] : ''; if (s) { d.querySelector('b').textContent = s; d.setAttribute('aria-valuetext', s); } });
+  const o = lo(), on = wavy(); $('#lbar').hidden = !on; $('#dials').classList.toggle('words', on); $('#wave').style.cursor = on ? 'pointer' : ''; $('#tabs [data-p=lfo]').classList.toggle('live', o.on); if (!on) return;
+  $('#lon').textContent = o.on ? 'On' : 'Off'; [['#lon', o.on], ['#lsync', o.sync], ['#lkey', o.key]].forEach(([s, v]) => $(s).setAttribute('aria-pressed', v));
+  const T = [lspeed(o), '', LFO.SHAPES[o.shape], ldest()[lat(1)][1]]; dials.forEach((d, i) => { face(d, i < 2 ? lget(i) : lmid(i - 2), ['Speed', 'Amount', 'Shape', 'Destination'][i]); if (T[i]) { d.querySelector('b').textContent = T[i]; d.setAttribute('aria-valuetext', T[i]); } });
 }
-$('#lon').onclick = () => { lo().on = !lo().on; lfoSend(); }; $('#lsync').onclick = () => { lo().sync = !lo().sync; lfoSend(); }; $('#lback').onclick = () => { lt = -1; ui(); size(); };
-$('#lv').onclick = (e) => { const r = $('#lv').getBoundingClientRect(), x = (e.clientX - r.left) / r.width; if (x < .22) $('#lsync').click(); else lnext(x < .76 ? 2 : 3); };
-// a drop circles at the speed of the wave, the wave runs over the sound of the track, and what it moves is on the right
+for (const [b, k] of [['#lon', 'on'], ['#lsync', 'sync'], ['#lkey', 'key']]) $(b).onclick = () => { lo()[k] = !lo()[k]; lfoSend(); };
+$('#wave').onclick = (e) => { if (!wavy()) return; const r = $('#wave').getBoundingClientRect(), x = (e.clientX - r.left) / r.width, j = x < .76 ? 0 : 1; if (x < .22) $('#lsync').click(); else lpick(j, (lat(j) + 1) % llen(j)); };
 function drawLfo(c) {
-  const g = c.getContext('2d'), k = Math.min(2, devicePixelRatio || 1), W = c.width / k, H = c.height / k, o = lo(), T = TRKC[lt], hz = LFO.hz(o, S.bpm), moving = playing || still.matches, at = moving ? pos : pos + (performance.now() / 1000 * SR) % (SR * 3600), GR = '#57EFA4', LV = '#CFCBFA', RE = '#FF5266', BL = '#5A84FF', DI = '#352F5C';
-  const w = LFO.wave(o.shape, at / SR * hz), v = o.on ? w * o.amt : 0, my = H / 2, R = Math.min(H * .3, W * .085), x0 = W * .24, x1 = W * .74, xm = (x0 + x1) / 2, amp = H * .4, cx = W * .11, dx = W * .885, S2 = (s, lw = 1.6) => { g.strokeStyle = s; g.lineWidth = lw; g.stroke(); };
-  g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, H); g.lineCap = g.lineJoin = 'round'; g.globalAlpha = o.on ? 1 : .4;
-  const arc = (x, y, r, a = 0, b = 6.2832) => { g.beginPath(); g.arc(x, y, Math.max(.1, r), a, b); }, drop = (x, y, r, f) => { g.fillStyle = f; g.beginPath(); g.moveTo(x, y - r * 1.7); g.quadraticCurveTo(x + r * 1.4, y + r * .2, x, y + r); g.quadraticCurveTo(x - r * 1.4, y + r * .2, x, y - r * 1.7); g.fill(); };
-  // links
-  g.setLineDash([2, 7]); g.beginPath(); g.moveTo(cx + R + 8, my); g.lineTo(x0 - 8, my); g.moveTo(x1 + 8, my); g.lineTo(dx - R - 10, my); S2(DI, 2); g.setLineDash([]);
-  // speed
-  arc(cx, my, R); S2(DI); const ph = (at / SR * hz) % 1; arc(cx, my, R, -1.5708, -1.5708 + ph * 6.2832); S2(GR, 2.4); if (o.sync) for (let i = 0; i < 4; i++) { const a = i * 1.5708 - 1.5708; g.beginPath(); g.moveTo(cx + Math.cos(a) * (R - 9), my + Math.sin(a) * (R - 9)); g.lineTo(cx + Math.cos(a) * (R - 3), my + Math.sin(a) * (R - 3)); S2(GR); } drop(cx + Math.cos(ph * 6.2832 - 1.5708) * R, my + Math.sin(ph * 6.2832 - 1.5708) * R, 7, GR);
-  // the sound of the track around the play head, then the wave over it
-  const span = SR * Math.max(.4, Math.min(24, 3 / hz)), X = (p) => xm + (p - at) / span * (x1 - x0), bw = SR / BINS; g.fillStyle = T; g.save(); g.beginPath(); g.rect(x0, 0, x1 - x0, H); g.clip(); g.globalAlpha *= .3;
-  for (let x = x0; x < x1; x += 4) { const p = pos + (x - xm) / (x1 - x0) * span; if (p < 0) continue; let m = 0; for (let q = Math.floor(p / bw), e = Math.min(q + 40, Math.max(q + 1, Math.floor((p + 4 / (x1 - x0) * span) / bw))); q < e; q++) { const b = peaks[lt][Math.floor(q / BINS)]; if (b && b[q % BINS] > m) m = b[q % BINS]; } if (m > 3) { const z = m / 255 * H * .7; g.fillRect(x, my - z / 2, 2.5, z); } }
-  g.globalAlpha = o.on ? 1 : .4; const bar = SR * 240 / S.bpm; if (playing) { g.setLineDash([4, 6]); g.beginPath(); for (let i = Math.ceil((at - span / 2) / bar); i * bar < at + span / 2; i++) { g.moveTo(X(i * bar), 0); g.lineTo(X(i * bar), H); } S2('rgba(255,255,255,.35)', 1); g.setLineDash([]); }
-  const Y = (z) => my - z * o.amt * amp; g.beginPath(); g.moveTo(x0, Y(1)); g.lineTo(x1, Y(1)); g.moveTo(x0, Y(-1)); g.lineTo(x1, Y(-1)); S2(LV, 1);
-  g.beginPath(); for (let i = 0; i <= 360; i++) { const q = i / 360, y = Y(LFO.wave(o.shape, (at + (q - .5) * span) / SR * hz)); i ? g.lineTo(x0 + q * (x1 - x0), y) : g.moveTo(x0, y); } S2(RE, 2.4); g.restore(); drop(xm, Y(w) - 2, 9, '#F1EFFF');
-  // what moves
-  if (o.dest === 0) { const l = o.on ? 1 - o.amt * (1 - w) / 2 : 1; g.fillStyle = BL; arc(dx, my, R * .22 + R * .2 * l); g.fill(); for (let i = 1; i < 5; i++) { arc(dx, my, R * (.25 + i * .19)); S2(l * 4.2 >= i ? BL : DI, 2); } }
-  else if (o.dest === 1) { arc(dx, my + R * .55, R * 1.05, 3.5, 5.92); S2(DI, 2); const p = Math.max(-1, Math.min(1, S.trk[lt].pan + v)), a = -1.5708 + p * 1.2; for (const s of [-1, 0, 1]) { const q = -1.5708 + s * 1.2; arc(dx + Math.cos(q) * R * 1.05, my + R * .55 + Math.sin(q) * R * 1.05, 2.5); g.fillStyle = LV; g.fill(); } g.beginPath(); g.moveTo(dx, my + R * .55); g.lineTo(dx + Math.cos(a) * R * .95, my + R * .55 + Math.sin(a) * R * .95); S2(BL, 2); drop(dx + Math.cos(a) * R * 1.05, my + R * .55 + Math.sin(a) * R * 1.05, 9, BL); }
-  else if (o.dest === 2) { const f = o.on ? 1 - o.amt * (1 - w) / 2 : 1, e = dx - R + (R * 1.5) * f; g.beginPath(); g.moveTo(dx - R, my - R * .35); g.lineTo(e - R * .15, my - R * .35); g.quadraticCurveTo(e + R * .12, my - R * .75, e + R * .2, my - R * .1); g.quadraticCurveTo(e + R * .28, my + R * .6, e + R * .5, my + R * .7); S2(BL, 2.4); g.beginPath(); g.moveTo(dx - R, my + R * .8); g.lineTo(dx + R, my + R * .8); S2(DI, 2); }
-  else { for (const s of [-1, 1]) { g.beginPath(); g.moveTo(dx - R, my + s * R * .75); g.lineTo(dx + R, my + s * R * .75); S2(DI, 2); } g.beginPath(); for (let i = 0; i <= 60; i++) { const q = i / 60, y = my - Math.sin(q * 6.2832 * (2.5 + v * 1.5)) * R * .5; i ? g.lineTo(dx - R + q * 2 * R, y) : g.moveTo(dx - R, y); } S2(BL, 2.4); }
-  g.globalAlpha = 1;
+  const k = Math.min(2, devicePixelRatio || 1), g = c.getContext('2d'), o = lo(), fx = o.dest[0] === 'f', dl = fx || (o.dest !== 'pitch' && o.dest[0] === 'p'), i = +o.dest[fx ? 3 : 1]; g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, c.width, c.height);
+  LFO.draw(g, c.width / k, c.height / k, { o, at: lph + (still.matches ? 0 : Math.min(.1, (performance.now() - beat) / 1000) * LFO.hz(o, S.bpm)), wv, base: dl ? (fx ? S.FX[+o.dest[1]] : S.P[S.eng])[i] : 0, col: dl ? KNOB[i % 4] : '' });
 }
 
 /* ---- drawing ---- */
 let dirty = true;
 const fit = (c) => { const r = c.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * k), h = Math.round(r.height * k); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } };
-const size = () => ['#wave', '#mc', '#lc', '#lv', '#sq'].forEach((s) => $(s).getClientRects().length && fit($(s)));
+const size = () => ['#wave', '#mc', '#lc', '#sq'].forEach((s) => $(s).getClientRects().length && fit($(s)));
 new ResizeObserver(() => { size(); dirty = true; }).observe($('main'));
 function lanes(c, a, n, full) {
   const g = c.getContext('2d'), W = c.width, H = c.height, gap = full ? 4 * Math.min(2, devicePixelRatio || 1) : 2, h = (H - gap * 7) / 8, X = (p) => (p - a) / n * W; g.clearRect(0, 0, W, H);
@@ -442,11 +425,11 @@ function frame() {
     $('#mt').textContent = fmt(pos); if ($('#mc').width) lanes($('#mc'), 0, SR * SECS, false);
     if ($('#screen').classList.contains('sq')) { size(); if (drawSeq()) dirty = true; return; }
     const c = $('#wave'), k = Math.min(2, devicePixelRatio || 1), now = performance.now(); if (!c.width || !c.height) return;
+    if (wavy()) { if (now - lastDraw >= 15) { lastDraw = now; drawLfo(c); } if (!still.matches) dirty = true; return; }
     const calm = still.matches && !hits.some((h) => now / 1000 - h.t < 2.5); // with Reduce Motion on, the picture only moves while notes sound
     if (!calm) { dirty = true; if (now - lastDraw < 31) return; } // 30 pictures a second is enough, and kind to older iPads
     lastDraw = now; hits = hits.filter((h) => now / 1000 - h.t < 7).slice(-14); let m = 0; for (const x of wv) m = Math.max(m, Math.abs(x)); lvl += (Math.min(1, m * 1.6) - lvl) * (m * 1.6 > lvl ? .6 : .12);
     Scenes.draw(c.getContext('2d'), c.width / k, c.height / k, k, { t: now / 1000, lv: calm ? 0 : lvl, hits, eng: S.eng, fx: fxed, v: fxed >= 0 ? S.FX[fxed] : S.P[S.eng], pk: smpPk, len: smpLen, rate: (n) => 2 ** ((n - 60) / 12 + (S.P[6][0] - .5) * 2) });
-  } else if (v === 'tape' && lt >= 0) { size(); if ($('#lv').width) drawLfo($('#lv')); if (!still.matches && !playing) dirty = true;
   } else if (v === 'tape' && $('#lc').width) { const out = pos > view.a + view.n || pos < view.a; if (!out) view.free = false; if (out && !view.free && ghost === null && view.n < SR * SECS) view.a = Math.max(0, Math.min(SR * SECS - view.n, Math.floor(pos / view.n) * view.n)); lanes($('#lc'), view.a, view.n, true); }
 }
 
@@ -520,11 +503,11 @@ function master() { // the effects of the tape output, on their own copy of the 
   const A = new Float32Array(x.memory.buffer, x.out_l(), 128), B = new Float32Array(x.memory.buffer, x.out_r(), 128); for (let i = 0; i < 8; i++) { A.fill(0); B.fill(0); x.fx_run(128); }
   return (L, R, a, b) => { for (let i = a; i < b; i += 128) { const n = Math.min(128, b - i); A.set(L.subarray(i, i + n)); B.set(R.subarray(i, i + n)); x.fx_run(n); L.set(A.subarray(0, n), i); R.set(B.subarray(0, n), i); } };
 }
-async function mixdown(say) { // the same sums as the tape screen: volume, pan, mute, solo, waves, effects and the output limiter
+async function mixdown(say) { // the same sums as the tape screen: volume, pan, mute, solo, effects and the output limiter
   const fx = master(), [a, b0] = span(), tail = fx && !xLoop ? SR * 4 : 0, b = b0 + tail, f = Pack.sink(), solo = S.trk.some((k) => k.solo), G = S.trk.map((k) => { const g = !k.mute && (!solo || k.solo) ? k.g : 0, p = (k.pan + 1) * Math.PI / 4; return [g * Math.cos(p) * 1.3 / 32768, g * Math.sin(p) * 1.3 / 32768]; });
-  const lim = (x) => { x *= .8; return x > 3 ? 1 : x < -3 ? -1 : x * (27 + x * x) / (27 + 9 * x * x); }; f.add(Pack.wavHead(b - a, 2)); const lf = S.trk.map((k, t) => k.lfo.on && (G[t][0] || G[t][1]) ? { ch: [], on: k.g, pan: k.pan, lfo: k.lfo, z: null } : null);
+  const lim = (x) => { x *= .8; return x > 3 ? 1 : x < -3 ? -1 : x * (27 + x * x) / (27 + 9 * x * x); }; f.add(Pack.wavHead(b - a, 2));
   for (let c = Math.floor(a / SR); c * SR < b; c++) { const i0 = Math.max(0, a - c * SR), i1 = Math.min(SR, b - c * SR), L = new Float32Array(SR), R = new Float32Array(SR);
-    for (let t = 0; t < NT; t++) { const [l, r] = G[t]; if (!l && !r) continue; if (lf[t]) { const T = lf[t], z = T.z || (T.z = new LFO.Voice(0, 0).snap(T, a, S.bpm)); delete T.ch[c - 2]; for (const n of [c - 1, c, c + 1]) if (n >= 0 && n < SECS && !(n in T.ch)) T.ch[n] = await second(t, n); for (let i = i0; i < i1; i++) { z.tick(T, c * SR + i, S.bpm); L[i] += z.L * 1.3 / 32768; R[i] += z.R * 1.3 / 32768; } continue; } const d = await second(t, c); if (d) for (let i = i0; i < i1; i++) { L[i] += d[i] * l; R[i] += d[i] * r; } }
+    for (let t = 0; t < NT; t++) { const [l, r] = G[t]; if (!l && !r) continue; const d = await second(t, c); if (d) for (let i = i0; i < i1; i++) { L[i] += d[i] * l; R[i] += d[i] * r; } }
     if (fx) fx(L, R, i0, i1); if (tail) for (let i = i0; i < i1; i++) { const q = b - c * SR - i; if (q < SR) { L[i] *= q / SR; R[i] *= q / SR; } } // four seconds for the echoes, the last one fades out
     const o = new Int16Array((i1 - i0) * 2); for (let i = i0; i < i1; i++) { o[(i - i0) * 2] = Math.round(lim(L[i]) * 32767); o[(i - i0) * 2 + 1] = Math.round(lim(R[i]) * 32767); } f.add(o); if (c % 5 === 0) { say((c * SR - a) / (b - a)); await rest(); } }
   return new File([f.end().blob], `Drizzle-mix-${stamp()}.wav`, { type: 'audio/wav' });
@@ -548,7 +531,7 @@ async function saveFile(f) {
   if (touch && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-const XR = [['mix', 'Stereo mix', 'One WAV file, as you hear it on the Tape screen, at normal speed', mixdown], ['stems', 'Separate tracks', 'One WAV per track, in a .zip, without volume, pan or LFO', stems], ['project', 'Project', 'Tape, sounds, presets and settings in one file, to reopen in Drizzle', project]];
+const XR = [['mix', 'Stereo mix', 'One WAV file, as you hear it on the Tape screen, at normal speed', mixdown], ['stems', 'Separate tracks', 'One WAV per track, in a .zip, without volume or pan', stems], ['project', 'Project', 'Tape, sounds, presets and settings in one file, to reopen in Drizzle', project]];
 function xrows() {
   const [a, b] = span(), n = Math.max(0, b - a), empty = !tapeEnd(); $('#xall').setAttribute('aria-pressed', !xLoop); $('#xloop').setAttribute('aria-pressed', xLoop); $('#xlen').textContent = empty ? 'The tape is empty' : `${fmt(n)} to export. The project always holds everything.`;
   const nOp = lib.filter((p) => p.op1).length;
@@ -572,13 +555,13 @@ async function openProject({ m, get }) {
   for (let t = 0; t < NT; t++) { say(`Opening the tape, track ${t + 1} of ${NT}…`); const at = m.tape[t] || [], d = at.length ? await get(`tape/${t + 1}.pcm`) : null; send({ k: 'write', t, first: true }); for (const [i, c] of at.entries()) { const x = d.slice(i * SR, (i + 1) * SR); if (x.length === SR && c < SECS) send({ k: 'write', t, c, d: x }, [x.buffer]); if (i % 20 === 0) await rest(); } send({ k: 'write', t, last: true }); }
   const have = new Set(lib.map((p) => p.sid || p.name + p.eng)), nw = []; for (const [n, p] of (m.lib || []).entries()) { if (have.has(p.sid || p.name + p.eng)) continue; if (p.sid) { const d = await get(`sounds/${p.sid}.pcm`); if (!d) continue; await putSound(p.sid, Float32Array.from(d, (v) => v / 32768)); } nw.push(p); if (n % 6 === 0) { say(`Opening the sounds, ${n + 1} of ${m.lib.length}…`); await rest(); } }
   lib = [...nw, ...lib]; put('kv', 'lib', lib); const f32 = async (n) => { const d = await get(n); return d && Float32Array.from(d, (v) => v / 32768); };
-  for (const k in S) if (k !== 'kit' && k !== 'smp' && m.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...m.state.sq } : m.state[k]; if (!m.state.mon) S.mon = FX.map(() => false); ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); if (!ENG[S.eng]) S.eng = 0;
+  for (const k in S) if (k !== 'kit' && k !== 'smp' && m.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...m.state.sq } : m.state[k]; if (!m.state.lfo) S.lfo = ENG.map(LFO.fresh); if (!m.state.mon) S.mon = FX.map(() => false); ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); if (!ENG[S.eng]) S.eng = 0;
   const kd = m.kit && await f32('kit.pcm'), sd = m.smp && await f32('sample.pcm'), k0 = defaultKit(); S.kit = kd ? { d: kd, slots: m.kit.slots } : null; S.smp = sd ? { d: sd } : null; put('kv', 'kit', S.kit); put('kv', 'smp', S.smp); loadAudio(true, kd || k0.d, S.kit ? S.kit.slots : k0.slots); loadAudio(false, sd || defaultSample());
   fxed = -1; page = 'sound'; send({ k: 'seek', p: 0 }); sync(); seqSend(); ui(); stale(); say('Project opened.'); toast('Project opened');
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 p
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-25 q
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
@@ -589,7 +572,7 @@ Saving: ${db ? 'yes' : 'no'}` }), el('div', { className: 'act' }, el('button', {
 const ready = (async () => {
   db = await open(); if (!db) toast('This browser will not save your work between visits'); try { navigator.storage?.persist?.(); } catch (e) {}
   const kv = Object.fromEntries(await all('kv')); if (kv.state) for (const k in S) if (kv.state[k] !== undefined) S[k] = k === 'sq' ? { ...S.sq, ...kv.state.sq } : kv.state[k];
-  ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
+  ENG.forEach((e, i) => { const p = S.P[i] || []; S.P[i] = e.v.map((d, j) => Number.isFinite(p[j]) ? p[j] : d); }); for (const k of S.trk) delete k.lfo; delete S.kit; delete S.smp; Object.defineProperties(S, { kit: { value: kv.kit, writable: true, enumerable: false }, smp: { value: kv.smp, writable: true, enumerable: false } }); lib = kv.lib || [];
   for (const p of lib) if (p.audio) { try { p.sid = newId(); await putSound(p.sid, p.audio); delete p.audio; } catch (e) { delete p.sid; } } if (kv.lib) put('kv', 'lib', lib); // older saves kept the sound inside the list
   for (const [key, d] of await all('chunks')) { const t = Math.floor(key / 1000), c = key % 1000; if (t < NT && c < SECS) { store[t][c] = d; peak(t, c, d); } }
   rows(); ui(); size(); frame();

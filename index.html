@@ -30,7 +30,8 @@
   <section id="v-play">
     <div id="engines" aria-label="Engine"></div>
     <div id="screen">
-      <div class="top"><h2 id="sname">String</h2><div id="tabs"><button data-p="sound">Sound</button><button data-p="tone" id="tone" hidden>Mix</button><button data-p="env">Envelope</button><button data-p="seq">Seq</button></div><button id="presets">Presets</button></div>
+      <div class="top"><h2 id="sname">String</h2><div id="tabs"><button data-p="sound">Sound</button><button data-p="tone" id="tone" hidden>Mix</button><button data-p="env">Envelope</button><button data-p="lfo">LFO</button><button data-p="seq">Seq</button></div><button id="presets">Presets</button></div>
+      <div id="lbar" hidden><button id="lon" aria-pressed="false">Off</button><button id="lsync" aria-pressed="false">Sync</button><button id="lkey" aria-pressed="false">Key</button></div>
       <canvas id="wave" aria-hidden="true"></canvas>
       <div id="dials"></div>
       <div id="sqp"><div id="sqm"></div><canvas id="sq" aria-label="Sequencer pattern. Tap to edit."></canvas><div id="sqc"></div></div>
@@ -39,8 +40,7 @@
     <button id="mini" aria-label="Open the tape"><span id="mt">0:00.0</span><canvas id="mc"></canvas><span id="ma">Track 1 armed</span></button>
   </section>
   <section id="v-tape">
-    <div id="lanes"><div id="heads"></div><canvas id="lc" aria-label="Tape. Tap or drag the cursor grip to move, drag elsewhere to select. Positions stick to bar lines. Drag with the right mouse button to scroll or zoom."></canvas>
-      <div id="lfo" hidden><div class="top"><h2 id="lname"></h2><button id="lon" aria-pressed="false">On</button><button id="lsync" aria-pressed="false">Sync</button><button id="lback">Done</button></div><canvas id="lv" aria-label="The wave of this track. Tap the circle for tempo sync, the wave for the next shape, the right side for the next destination."></canvas><div id="ld"></div></div></div>
+    <div id="lanes"><div id="heads"></div><canvas id="lc" aria-label="Tape. Tap or drag the cursor grip to move, drag elsewhere to select. Positions stick to bar lines. Drag with the right mouse button to scroll or zoom."></canvas></div>
     <div id="tfx" hidden><div id="tfb" aria-label="Effects on the tape output"></div><div id="tfd"></div></div>
     <div id="tools">
       <button id="mfx" aria-pressed="false" aria-expanded="false">Effects</button><button id="loop" aria-pressed="false">Loop</button><button id="cut">Cut</button><button id="lift">Lift</button><button id="paste" disabled>Paste</button><button id="rev" aria-pressed="false">Reverse</button>
