@@ -13,11 +13,11 @@ SHA-256: `0575b3f1fe423ea8644a8e2df3886e12c27f1e4585299d5a56d063417f409245`
 
 ## VST3 plugin
 
-**[Download Drizzle-VST3-Windows.zip](https://github.com/sebdafonk/drizzle/raw/downloads/Drizzle-VST3-Windows.zip)** (7 MB), version 0.4.0
+**[Download Drizzle-VST3-Windows.zip](https://github.com/sebdafonk/drizzle/raw/downloads/Drizzle-VST3-Windows.zip)** (7 MB), version 0.5.0
 
 1. Unzip it, then copy the whole `Drizzle.vst3` folder to `C:\Program Files\Common Files\VST3`.
 2. Rescan plugins in your music software.
 
-SHA-256: `3caa08b96a9b993d1ef7e976bb376eb08f99c2d9305b1fda1d78a43ad0db5763`. Built from commit 24a99e5, folder `vst`.
+SHA-256: `e81d494e31141183a4d87d52b989ed1b24010e2c8c1dc3abaf9f3031108a89b9`. Built from commit 4d9b2f4, folder `vst`.
 
 GPL-3.0. Source: the [main branch](https://github.com/sebdafonk/drizzle/tree/main), commit 4d9b2f4, folder `pc`. Effects based on [op1-fx](https://github.com/Bombest-Audio/op1-fx) by Bombest.
