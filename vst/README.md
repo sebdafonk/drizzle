@@ -13,6 +13,8 @@ git -C dpf checkout 0d33000444d8a09268fc2c4c8360db81c732f293 && git -C dpf submo
 sh build-windows.sh
 ```
 
+On Windows, [w64devkit](https://github.com/skeeto/w64devkit) 2.12.1 builds it too: with its `bin` folder, Python and Node in the PATH, run the two `tools` lines of `build-windows.sh`, then `make -C dpf/dgl CC=gcc CXX=g++ AR=ar opengl` and `make CC=gcc CXX=g++ AR=ar WINDRES=windres DPF=dpf`, and copy `../manual/Drizzle-Manual.pdf` to `bin/Drizzle.vst3/Contents/Resources`.
+
 The result is `bin/Drizzle.vst3`. Copy that folder to `C:\Program Files\Common Files\VST3`.
 
 ## Files
