@@ -151,7 +151,7 @@ protected:
     void onNanoDisplay() override {
         const int e = eng(); beginPath(); rect(0, 0, getWidth(), getHeight()); fillColor(hex(light ? 0xCBCCCE : 0x1C1C1E)); fill(); metal(0, 0, getWidth(), getHeight()); save(); translate(ox(), oy()); scale(k(), k());
         for (int i = 0; i < 4; i++) pic(IMG_SCREW, i & 1 ? W - 9 : 9, i & 2 ? H - 9 : 9, 27);
-        mark(26, 20, 36); txt(71, 38, "Drizzle", 28, ink());
+        mark(26, 20, 36); txt(71, 32, "Drizzle", 28, ink()); { char s[24]; snprintf(s, 24, "v%d.%d.%d", DrizzlePlugin::VER[0], DrizzlePlugin::VER[1], DrizzlePlugin::VER[2]); txt(72, 53, s, 13, mut(), ALIGN_LEFT | ALIGN_MIDDLE, false); }
         key(bPrev); tri(bPrev.x + 23, 37, 8, 2, ink()); key(bNext); tri(bNext.x + 21, 37, 8, 0, ink()); plate(bName, 8); const int pr = preset(); mid(bName, pr < 0 ? "Your sound" : FACT[pr].name, 18, AMB);
         { const bool on = now - midiT < .18; if (on) halo({ 514, 34, 8, 8 }, AMB); beginPath(); circle(518, 38, 6.5f); fillColor(hex(0x050505)); fill(); beginPath(); circle(518, 38, 5); fillColor(hex(on ? AMB : 0x3A2A14)); fill(); txt(531, 38, "MIDI in", 15, mut()); }
         key(bSkin); txt(bSkin.x + bSkin.w / 2, 37, "Skin", 16, ink(), ALIGN_CENTER | ALIGN_MIDDLE);
