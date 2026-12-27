@@ -51,5 +51,10 @@ with sync_playwright() as p:
     g.click('#mfx'); g.click('#tfb button:nth-child(1)')
     g.click('#tfb button:nth-child(3)'); g.wait_for_timeout(300); g.locator('#tfx').screenshot(path=str(out / 'tfx.jpg'), type='jpeg', quality=88); g.click('#mfx')
     g.click('[data-go=export]'); shot('export')
-    g.click('[data-go=play]'); eng('Cluster'); g.click('[data-p=sound]'); g.click('#skin'); g.wait_for_timeout(500); shot('dark'); b.close()
+    g.click('[data-go=play]'); eng('Cluster'); g.click('[data-p=sound]'); g.click('#skin'); g.wait_for_timeout(500); shot('dark'); g.click('#skin')
+    # the album screen, with two made-up sides
+    g.click('[data-go=import]'); g.evaluate('''() => { const side = (name, secs, f) => { const n = 44100 * secs, b = new ArrayBuffer(54 + n * 4), d = new DataView(b), s = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0))); s(0, 'FORM'); d.setUint32(4, 46 + n * 4); s(8, 'AIFFCOMM'); d.setUint32(16, 18); d.setUint16(20, 2); d.setUint32(22, n); d.setUint16(26, 16); d.setUint16(28, 0x400E); d.setUint32(30, 0xAC440000); s(38, 'SSND'); d.setUint32(42, 8 + n * 4);
+        for (let i = 0; i < n; i++) { const t = i / 44100, w = (k) => .35 + .3 * Math.abs(Math.sin(t / f + k)) + .3 * Math.abs(Math.sin(t * 1.7 + k * 2) * Math.sin(t / 7)), e = Math.min(1, t / 6, (secs - t) / 10); for (const c of [0, 1]) d.setInt16(54 + i * 4 + c * 2, 26000 * e * w(c * .3) ** 2 * Math.sin(i * (.05 + c * .004))); } return new File([b], name); };
+        const t = new DataTransfer(); t.items.add(side('side_a.aif', 214, 23)); t.items.add(side('side_b.aif', 187, 31)); dispatchEvent(new DragEvent('drop', { dataTransfer: t, cancelable: true })); }''')
+    g.click('#ralbum:enabled'); g.click('#doit'); g.wait_for_selector('#atab:not([hidden])'); g.wait_for_timeout(1500); g.click('#atab'); r = g.locator('#ac').bounding_box(); g.mouse.click(r['x'] + r['width'] * .3, r['y'] + r['height'] * .3); g.mouse.move(5, 5); shot('album'); b.close()
 json.dump(boxes, open(out / 'marks.json', 'w'))

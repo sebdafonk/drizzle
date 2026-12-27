@@ -23,7 +23,7 @@ else {
     win.once('ready-to-show', () => win.show()); setTimeout(() => { if (win && !win.isVisible()) win.show(); }, 4000);
     win.webContents.on('will-navigate', (e, u) => { if (u !== HOME) e.preventDefault(); });
     // the manual opens in the PDF reader of the computer, from a copy: other programs cannot see inside this one
-    const manual = (url) => { const n = path.basename(new URL(url).pathname); if (!/^Drizzle-Manu[ae]l\.pdf$/.test(n)) return; const f = path.join(app.getPath('temp'), n); try { fs.writeFileSync(f, fs.readFileSync(path.join(ROOT, 'manual', n))); } catch (e) { if (!fs.existsSync(f)) return; } shell.openPath(f); };
+    const manual = (url) => { const n = path.basename(new URL(url).pathname); if (!/^Drizzle-Manual\.pdf$/.test(n)) return; const f = path.join(app.getPath('temp'), n); try { fs.writeFileSync(f, fs.readFileSync(path.join(ROOT, 'manual', n))); } catch (e) { if (!fs.existsSync(f)) return; } shell.openPath(f); };
     win.webContents.setWindowOpenHandler(({ url }) => url === 'https://ko-fi.com/dafonk' ? (shell.openExternal(url), { action: 'deny' }) : mine(url) && url.endsWith('.pdf') ? (manual(url), { action: 'deny' }) : mine(url) ? { action: 'allow', overrideBrowserWindowOptions: { width: 900, height: 700, autoHideMenuBar: true } } : { action: 'deny' });
     win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); } });
     win.on('closed', () => { win = null; }); win.loadURL(HOME);
