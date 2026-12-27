@@ -1,4 +1,4 @@
-// Drizzle: the two ends of the master section, around the effects of the tape output. Shared by the audio thread and the export. GPL-3.0-only.
+// Drizzle: the two ends of the master section, around its effects. Shared by the audio thread and the export. GPL-3.0-only.
 globalThis.DrizzleMaster = (() => {
   const SR = 44100, { PI, cos, sin, sqrt, abs, max, min, exp } = Math;
   const EQ = { n: 'EQ', d: ['Low', 'Mid', 'High', 'Amount'], v: [.5, .5, .5, 1] }; // 50 is flat, 12 dB each way at full amount

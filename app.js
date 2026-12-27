@@ -336,7 +336,7 @@ const go = (v) => { if (v === 'album') { if (playing || recording) send({ k: 'pl
 
 /* ---- tape screen ---- */
 const TRKC = ['#5A84FF', '#57EFA4', '#FF5266', '#CFCBFA', '#35A592', '#8E85DE', '#9DB4FF', '#FF98A3'];
-/* the master section, on the tape's stereo output: EQ, then the effects with their own settings, then Out (levels and drive) */
+/* the master section, on everything you hear but the click and the album: EQ, then the effects with their own settings, then Out (levels and drive) */
 const mstage = (d, key) => ({ ...d, on: () => S[key].on, val: () => S[key].v, flip: () => { S[key].on = !S[key].on; send({ k: key, ...S[key] }); }, tell: () => send({ k: key, ...S[key] }) });
 const MS = [mstage(MST.EQ, 'meq'), ...FX.map((f, e) => ({ ...f, on: () => S.mon[e], val: () => S.mfx[e], flip: () => { S.mon[e] = !S.mon[e]; send({ k: 'mfxon', e, on: S.mon[e] }); }, tell: () => send({ k: 'mfx', e, v: S.mfx[e] }) })), mstage(MST.OUT, 'mout')];
 let mfed = 0; $('#tfd').innerHTML = KNOBS; const mdials = $$('#tfd .dial');
@@ -638,7 +638,7 @@ async function openProject({ m, get }) {
 }
 
 /* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 b
+$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 c
 Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

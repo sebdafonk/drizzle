@@ -7,7 +7,7 @@ class Drizzle extends AudioWorkletProcessor {
     for (const k of ['sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'log2', 'atan', 'log10']) env[k] = Math[k];
     this.x = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports;
     this.x.init();
-    this.y = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports; this.y.init(); // a second copy, only for the effects on the tape's stereo output
+    this.y = new WebAssembly.Instance(new WebAssembly.Module(o.processorOptions.wasm), { env }).exports; this.y.init(); // a second copy, only for the effects of the master section
     this.TL = new Float32Array(this.y.memory.buffer, this.y.out_l(), 128); this.TR = new Float32Array(this.y.memory.buffer, this.y.out_r(), 128); this.mx = new Array(7).fill(false); this.mt = 0; this.ms = DrizzleMaster.make(); // EQ before them, levels and drive after
     this.L = new Float32Array(this.x.memory.buffer, this.x.out_l(), 128);
     this.R = new Float32Array(this.x.memory.buffer, this.x.out_r(), 128);
@@ -215,9 +215,10 @@ class Drizzle extends AudioWorkletProcessor {
       }
       this.prev = m;
     }
+    for (let i = 0; i < N; i++) { TL[i] += L[i]; TR[i] += R[i]; } // the synth joins the tape here: the master section works on everything you hear, and never on what is recorded
     this.ms.pre(TL, TR, N); if (this.mx.some(Boolean) || (this.mt -= N) > 0) this.y.fx_run(N); this.ms.post(TL, TR, N);
     for (let i = 0; i < N; i++) {
-      let l = L[i] + TL[i], r = R[i] + TR[i]; if (i === hit) this.ck = 0;
+      let l = TL[i], r = TR[i]; if (i === hit) this.ck = 0;
       if (this.ck < 1500) { const s = Math.sin(this.ck * this.ckf * 2 * Math.PI / CH) * (1 - this.ck / 1500) ** 2 * 0.25; l += s; r += s; this.ck++; }
       l *= this.vol; r *= this.vol;
       l = l > 3 ? 1 : l < -3 ? -1 : l * (27 + l * l) / (27 + 9 * l * l); r = r > 3 ? 1 : r < -3 ? -1 : r * (27 + r * r) / (27 + 9 * r * r);
