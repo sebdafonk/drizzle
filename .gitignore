@@ -1,6 +1,7 @@
 node_modules/
 pc/app/
 pc/dist/
+pc/native/
 vst/dpf/
 vst/build/
 vst/bin/

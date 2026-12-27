@@ -1,16 +1,19 @@
 # Takes the pictures of the manual from the app itself, with a short tape recorded on the spot. python3 manual/shots.py OUT
-import sys, json, http.server, threading, functools, pathlib
+import sys, json, mimetypes, pathlib
 from playwright.sync_api import sync_playwright
 root = pathlib.Path(__file__).resolve().parents[1]; out = pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-class H(http.server.SimpleHTTPRequestHandler):
-    def log_message(s, *a): pass
-sv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(H, directory=str(root))); threading.Thread(target=sv.serve_forever, daemon=True).start()
+HOME = 'http://localhost:8000/' # nothing listens there: the files are handed over straight from the folder
+def serve(r):
+    f = root / (r.request.url[len(HOME):].split('?')[0] or 'index.html')
+    if not r.request.url.startswith(HOME): r.continue_()
+    elif f.is_file(): r.fulfill(path=str(f), content_type='text/javascript' if f.suffix == '.js' else mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
+    else: r.fulfill(status=404)
 boxes = {}
 with sync_playwright() as p:
     b = p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
     c = b.new_context(viewport={'width': 1180, 'height': 820}, device_scale_factor=2, service_workers='block'); g = c.new_page()
     g.add_init_script("if(!localStorage.skin)localStorage.skin='light'"); g.on('pageerror', lambda e: print('ERR', e))
-    g.goto(f'http://127.0.0.1:{sv.server_port}/index.html'); g.click('#go'); g.wait_for_timeout(900)
+    c.route('**/*', serve); g.goto(HOME + 'index.html'); g.click('#go'); g.wait_for_timeout(900)
     eng = lambda n: g.click(f'#engines button:text-is("{n}")')
     def shot(name, marks={}):
         g.wait_for_timeout(2900 if g.locator('#toast.on').count() else 250)
@@ -34,7 +37,7 @@ with sync_playwright() as p:
     eng('String'); rec(4, 10600, seq('Duo'))
     # play screen
     eng('String'); g.click('[data-p=sound]'); g.click('#fx button:nth-child(1)'); g.click('#fx button:nth-child(1)') ; g.click('#fx button:nth-child(1)'); g.click('[data-p=sound]'); down(4); g.wait_for_timeout(350)
-    shot('play', {1: ('#engines', .97, .02), 2: ('#screen', .035, .3), 3: ('#dials .dial:nth-child(1)', .06, .25), 4: ('#tabs', .5, 1.28), 5: ('#presets', .5, 1.28), 6: ('#fx', .5, .245), 7: ('#mini', .5, .5), 8: ('#keys', .985, .62), 9: ('.mus', .95, .02), 10: ('.oct', .02, .02), 11: ('nav', 1.07, .5), 12: ('#skin', -.3, .5), 13: ('#seq', 1.06, 1.16), 14: ('.bpm', .5, 1.16), 15: ('#rec', -.1, 1.16), 16: ('#more', -.02, .5)}); g.mouse.up()
+    shot('play', {1: ('#engines', .97, .02), 2: ('#screen', .035, .3), 3: ('#dials .dial:nth-child(1)', .06, .25), 4: ('#tabs', .5, 1.28), 5: ('#presets', .5, 1.28), 6: ('#fx', .5, .245), 7: ('#mini', .5, .5), 8: ('#keys', .985, .62), 9: ('.mus', .95, .02), 10: ('.oct', .02, .02), 11: ('nav', 1.07, .5), 12: ('#skin', -.3, .5), 13: ('#seq', 1.06, 1.16), 14: ('.bpm', .5, 1.16), 15: ('#rec', -.1, 1.16), 16: ('#more', -.02, .5), 17: ('h1', 0, .1)}); g.mouse.up()
     eng('FM'); g.click('[data-p=lfo]'); g.click('#lon'); g.wait_for_timeout(420); shot('lfo')
     g.click('[data-p=seq]'); g.wait_for_timeout(100)
     for m in ('Steps', 'Grid', 'Draw', 'Duo', 'Arp', 'Rain'):
@@ -50,10 +53,10 @@ with sync_playwright() as p:
     shot('tape', {1: ('.hd:nth-child(2) .n', 0, .1), 2: ('.hd:nth-child(1) .m', 1.05, 1.06), 3: ('.hd:nth-child(1) .v', .5, 1.12), 4: ('.hd:nth-child(1) .p', .5, 1.12), 5: ('#lc', .175, .0), 6: ('#lc', .262, .52), 7: ('#mfx', .06, .1), 8: ('#loop', .06, .1), 9: ('#cut', .06, .1), 10: ('#rev', .06, .1), 11: ('#speed', .5, -.05), 12: ('#zoom', .06, .1)})
     g.click('#mfx'); g.click('#tfb button:nth-child(1)')
     g.click('#tfb button:nth-child(3)'); g.wait_for_timeout(300); g.locator('#tfx').screenshot(path=str(out / 'tfx.jpg'), type='jpeg', quality=88); g.click('#mfx')
-    g.click('[data-go=export]'); shot('export')
+    g.keyboard.press('Control+e'); shot('export')
     g.click('[data-go=play]'); eng('Cluster'); g.click('[data-p=sound]'); g.click('#skin'); g.wait_for_timeout(500); shot('dark'); g.click('#skin')
     # the album screen, with two made-up sides
-    g.click('[data-go=import]'); g.evaluate('''() => { const side = (name, secs, f) => { const n = 44100 * secs, b = new ArrayBuffer(54 + n * 4), d = new DataView(b), s = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0))); s(0, 'FORM'); d.setUint32(4, 46 + n * 4); s(8, 'AIFFCOMM'); d.setUint32(16, 18); d.setUint16(20, 2); d.setUint32(22, n); d.setUint16(26, 16); d.setUint16(28, 0x400E); d.setUint32(30, 0xAC440000); s(38, 'SSND'); d.setUint32(42, 8 + n * 4);
+    g.keyboard.press('Control+i'); g.evaluate('''() => { const side = (name, secs, f) => { const n = 44100 * secs, b = new ArrayBuffer(54 + n * 4), d = new DataView(b), s = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0))); s(0, 'FORM'); d.setUint32(4, 46 + n * 4); s(8, 'AIFFCOMM'); d.setUint32(16, 18); d.setUint16(20, 2); d.setUint32(22, n); d.setUint16(26, 16); d.setUint16(28, 0x400E); d.setUint32(30, 0xAC440000); s(38, 'SSND'); d.setUint32(42, 8 + n * 4);
         for (let i = 0; i < n; i++) { const t = i / 44100, w = (k) => .35 + .3 * Math.abs(Math.sin(t / f + k)) + .3 * Math.abs(Math.sin(t * 1.7 + k * 2) * Math.sin(t / 7)), e = Math.min(1, t / 6, (secs - t) / 10); for (const c of [0, 1]) d.setInt16(54 + i * 4 + c * 2, 26000 * e * w(c * .3) ** 2 * Math.sin(i * (.05 + c * .004))); } return new File([b], name); };
         const t = new DataTransfer(); t.items.add(side('side_a.aif', 214, 23)); t.items.add(side('side_b.aif', 187, 31)); dispatchEvent(new DragEvent('drop', { dataTransfer: t, cancelable: true })); }''')
     g.click('#ralbum:enabled'); g.click('#doit'); g.wait_for_selector('#atab:not([hidden])'); g.wait_for_timeout(1500); g.click('#atab'); r = g.locator('#ac').bounding_box(); g.mouse.click(r['x'] + r['width'] * .3, r['y'] + r['height'] * .3); g.mouse.move(5, 5); shot('album'); b.close()
