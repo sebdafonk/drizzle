@@ -16,7 +16,7 @@ class Drizzle extends AudioWorkletProcessor {
     this.loop = false; this.in = 0; this.out = CH * 8; this.w = -1; this.prev = 0; this.comp = 0;
     this.undo = []; this.cur = null; this.clip = null; this.n = 0; this.pk = 0; this.click = false; this.bpm = 92; this.ck = 1e9; this.ckf = 0; this.vol = 0.8;
     this.q = { on: false, kind: 'list', steps: [], len: 16, rate: 7190, swing: 0, gate: 0.5, dir: 0, oct: 1, lens: [3, 4, 5, 7], chance: 1, bounce: 0 }; this.held = []; this.lanes = []; this.lane = this.next = this.back = null; this.free = 0; this.qi = null; this.cnt = 0; this.offs = [];
-    this.lastDirty = -1;
+    this.lastDirty = -1; this.als = []; // album sides being played: at most one, plus those fading out
     this.eng = 0; this.P = []; this.F = []; this.lf = []; this.lc = 0; this.lx = 0; this.bd = 0; this.md = 0; this.vb = 0; // the waves: base values of the dials, wave of each synth, free clock, cycle now
     this.port.onmessage = (e) => this.msg(e.data);
   }
@@ -89,6 +89,11 @@ class Drizzle extends AudioWorkletProcessor {
       case 'comp': this.comp = m.v; break;
       case 'click': this.click = m.on; this.bpm = m.bpm; break;
       case 'vol': this.vol = m.v; break;
+      case 'alb': this.als.push({ id: m.id, p: m.p, n: m.n, q: [], g: 1, off: false }); break;
+      case 'albd': this.als.find((a) => a.id === m.id)?.q.push(m); break;
+      case 'albx': { const a = this.als.find((a) => a.id === m.id); if (a) a.off = true; break; }
+      case 'wipe': this.setRec(false); this.play = false; for (let t = 0; t < NT; t++) for (let c = 0; c < SECS; c++) if (this.tr[t].ch[c]) { this.tr[t].ch[c] = undefined; this.send(t, c); }
+        this.undo = []; this.pos = 0; this.port.postMessage({ k: 'undo', n: 0 }); this.port.postMessage({ k: 'state', play: false, rec: false }); break;
       case 'load': this.tr[m.t].ch[m.c] = m.d; break;
       case 'get': { const d = this.tr[m.t].ch[m.c]; this.port.postMessage({ k: 'got', id: m.id, d: d ? d.slice() : null }); break; }
       case 'lift': case 'cut': {
@@ -184,6 +189,16 @@ class Drizzle extends AudioWorkletProcessor {
     if (this.lastDirty >= 0 && this.lastDirty !== c) this.send(this.arm, this.lastDirty);
     this.lastDirty = c;
   }
+  album(a, A, B, N) { // true when it is over. A piece that is late makes it wait, not skip
+    for (let i = 0; i < N; i++) {
+      if (a.off && (a.g -= 0.005) <= 0) return true;
+      if (a.p >= a.n) { this.port.postMessage({ k: 'albe', id: a.id }); return true; }
+      while (a.q.length && a.p >= a.q[0].at + a.q[0].d.length / 2) a.q.shift();
+      const m = a.q[0]; if (!m) { if (a.off) return true; return false; }
+      const j = (a.p++ - m.at) * 2; A[i] += m.d[j] / 32768 * a.g; B[i] += m.d[j + 1] / 32768 * a.g;
+    }
+    return false;
+  }
   process(_, outs) {
     const o = outs[0], A = o[0], B = o[1] || o[0], N = A.length;
     this.seq(N); this.waves(N); this.x.render(N);
@@ -224,8 +239,9 @@ class Drizzle extends AudioWorkletProcessor {
       l = l > 3 ? 1 : l < -3 ? -1 : l * (27 + l * l) / (27 + 9 * l * l); r = r > 3 ? 1 : r < -3 ? -1 : r * (27 + r * r) / (27 + 9 * r * r);
       A[i] = l; B[i] = r; const q = Math.abs(l); if (q > pk) pk = q;
     }
+    if (this.als.length) this.als = this.als.filter((a) => !this.album(a, A, B, N));
     this.pk = pk;
-    if ((this.n += N) >= 1408) { this.n = 0; this.port.postMessage({ k: 'pos', x: this.lx, p: this.pos, s: this.sp, v: pk, w: this.L.slice(0, 128) }); this.pk = 0; }
+    if ((this.n += N) >= 1408) { this.n = 0; const a = this.als.find((a) => !a.off); this.port.postMessage({ k: 'pos', a: a && [a.id, a.p], x: this.lx, p: this.pos, s: this.sp, v: pk, w: this.L.slice(0, 128) }); this.pk = 0; }
     return true;
   }
 }

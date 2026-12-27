@@ -17,8 +17,8 @@
 </head>
 <body data-view="play">
 <header>
-  <h1><img class="mark" src="dafonk.svg" alt="DAFONK">Drizzle</h1>
-  <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button id="atab" data-go="album" hidden>Album</button><button data-go="import">Import</button><button data-go="export">Export</button></nav>
+  <h1 tabindex="0" role="button" aria-haspopup="menu" aria-expanded="false" title="Projects, Import, Export"><img class="mark" src="dafonk.svg" alt="DAFONK">Drizzle<svg class="car" width="11" height="8" aria-hidden="true"><path d="M1 1.500 5.500 6.500 10 1.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></h1>
+  <nav><button data-go="play">Play</button><button data-go="tape">Tape</button><button id="atab" data-go="album" hidden>Album</button></nav>
   <span class="grow"></span>
   <button id="skin" class="pill" aria-label="Skin: dark or light front">Skin</button>
   <button id="undo" class="pill" disabled>Undo</button>
@@ -62,7 +62,7 @@
   <section id="v-export">
     <div class="card"><div><h2>Take your music with you</h2><p>Files are made on your iPad. Save them to Files, or send them to your computer with AirDrop or Mail.</p></div>
       <div><p>Length</p><div class="opt two"><button id="xall" aria-pressed="true">Whole tape</button><button id="xloop" aria-pressed="false">Loop section</button></div><p id="xlen"></p></div></div>
-    <div class="list"><div id="xrows"></div><div class="foot"><p id="xnote">To open a project again, go to Import and choose its file.</p></div></div>
+    <div class="list"><div id="xrows"></div><div class="foot"><p id="xnote">To open a project again, tap Drizzle at the top left, then Open Project.</p></div></div>
   </section>
 </main>
 <footer><div class="oct"><button id="ou" aria-label="Octave up">Oct ▲</button><span id="ov">F2 – E4</span><button id="od" aria-label="Octave down">Oct ▼</button></div><div class="mus"><button id="scale" aria-haspopup="dialog"><small>Scale</small><b></b></button><button id="chord" aria-haspopup="dialog"><small>Chords</small><b></b></button></div><div id="keys"></div></footer>

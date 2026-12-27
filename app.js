@@ -37,6 +37,7 @@ const S = { eng: 0, voice: ENG.map(VFRESH), lfo: ENG.map(LFO.fresh), P: ENG.map(
     line: Array.from({ length: 32 }, (_, i) => Math.round(7 + 5 * Math.sin(i / 32 * 6.283) + 2 * Math.sin(i / 32 * 18.85))),
     duo: Array.from({ length: 14 }, (_, k) => Array.from({ length: 16 }, (_, i) => [0x1111, 0x4949, 0x5555, 0x1121, 0x9292, 0x0505, 0x2525][k % 7] >> i & 1 ? (i % 8 === 6 ? 2 : i === 11 ? 3 : 1) : 0)) }, arm: 0, bpm: 92, click: false, loop: { on: false, a: 0, b: SR * 8 }, speed: 1,
   trk: Array.from({ length: NT }, () => ({ g: .8, pan: 0, mute: false, solo: false })) };
+const FRESH = JSON.stringify(S), PC_ = {}; // PC_: what the PC program adds, recent projects and audio drivers
 let page = 'sound', fxed = -1, node = null, ctx = null, pos = 0, playing = false, recording = false, recFrom = 0, rev = false, clipN = 0, lib = [], db = null, wv = new Float32Array(128), view = { a: 0, n: SR * 30, free: false }, undoN = 0;
 const peaks = Array.from({ length: NT }, () => new Array(SECS)), store = Array.from({ length: NT }, () => new Array(SECS));
 const send = (m, tr) => node && node.port.postMessage(m, tr || []);
@@ -96,16 +97,18 @@ function openAudio() {
 const wake = () => { if (ctx && ctx.state !== 'running') { const p = ctx.resume(); if (p) p.then(asleep, () => {}); } };
 const asleep = () => { $('#wake').hidden = !node || ctx.state === 'running'; };
 for (const t of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(t, wake, true);
-async function boot() {
+async function webNode(wasm) {
   for (const f of ['lfo.js', 'master.js', 'worklet.js']) try { await ctx.audioWorklet.addModule(f); } catch (e) {
     const src = await (await fetch(f)).text(); await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
+  const n = new AudioWorkletNode(ctx, 'drizzle', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
+  n.onprocessorerror = () => toast('The sound engine stopped. Reload the page: your tape is saved.'); n.connect(ctx.destination); return n;
+}
+async function boot() {
   const wasm = Uint8Array.from(atob(self.DRIZZLE_WASM), (c) => c.charCodeAt(0));
-  node = new AudioWorkletNode(ctx, 'drizzle', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
-  node.onprocessorerror = () => toast('The sound engine stopped. Reload the page: your tape is saved.');
-  node.port.onmessage = (e) => hear(e.data); node.connect(ctx.destination);
+  node = await PC_.engine?.(wasm) || await webNode(wasm); node.port.onmessage = (e) => hear(e.data);
   const k = defaultKit(); loadAudio(true, S.kit?.d || k.d, S.kit?.slots || k.slots); loadAudio(false, S.smp?.d || defaultSample());
   sync(); for (let t = 0; t < NT; t++) for (let c = 0; c < SECS; c++) if (store[t][c]) { send({ k: 'load', t, c, d: store[t][c] }); store[t][c] = undefined; }
-  const comp = () => send({ k: 'comp', v: Math.max(2, Math.min(8820, Math.round((ctx.outputLatency || ctx.baseLatency || 0) * SR))) }); comp(); setInterval(comp, 3000);
+  const comp = () => send({ k: 'comp', v: Math.max(2, Math.min(8820, Math.round((node.late?.() ?? (ctx.outputLatency || ctx.baseLatency || 0)) * SR))) }); comp(); setInterval(comp, 3000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); setTimeout(asleep, 500); } }); setTimeout(asleep, 700);
   setInterval(() => { if (ctx.state === 'running' && !document.hidden && performance.now() - beat > 4000) toast('The sound engine is not answering. Reload the page: your tape is saved.'); }, 5000); beat = performance.now();
 }
@@ -116,7 +119,8 @@ function sync() {
 }
 function peak(t, c, d) { if (!d) { peaks[t][c] = undefined; return; } const b = new Uint8Array(BINS), w = SR / BINS; for (let i = 0; i < BINS; i++) { let m = 0; for (let j = i * w; j < (i + 1) * w; j += 3) { const v = Math.abs(d[j]); if (v > m) m = v; } b[i] = Math.min(255, Math.sqrt(m / 32768) * 255); } peaks[t][c] = b; }
 function hear(m) {
-  if (m.k === 'pos') { beat = performance.now(); lph = m.x; pos = m.p; wv = m.w; dirty = true; }
+  if (m.k === 'pos') { beat = performance.now(); lph = m.x; pos = m.p; wv = m.w; if (m.a && aon && m.a[0] === aon.id) aon.p = m.a[1]; dirty = true; }
+  else if (m.k === 'albe') { if (aon && m.id === aon.id) astop(true); }
   else if (m.k === 'chunk') { stale(); peak(m.t, m.c, m.d); put('chunks', m.t * 1000 + m.c, m.d); dirty = true; }
   else if (m.k === 'state') { if (m.play && !playing) view.free = false; if (m.rec && !recording) recFrom = pos; playing = m.play; recording = m.rec; transport(); $('#rev').setAttribute('aria-pressed', rev); }
   else if (m.k === 'sq') { if (live()) { sqi = m.i; if (S.sq.m === 3) rip.push({ d: m.i, t: performance.now() }); sqn = m.ns; m.ns.forEach(hit); light(); dirty = true; } }
@@ -330,8 +334,7 @@ $('#home').onclick = () => { if (inAlbum()) { aseek(aside, 0); return; } view.fr
 const bpm = (d) => { S.bpm = Math.max(40, Math.min(220, S.bpm + d)); send({ k: 'click', on: S.click, bpm: S.bpm }); seqSend(); ui(); };
 for (const [id, d] of [['#bpmup', 1], ['#bpmdn', -1]]) { let h; const b = $(id), stop = () => clearInterval(h); b.onclick = () => bpm(d); b.onpointerdown = () => { stop(); let w = 0; h = setInterval(() => ++w > 4 && bpm(d), 90); }; b.onpointerup = b.onpointerleave = b.onpointercancel = stop; }
 $('#click').onclick = () => { S.click = !S.click; bpm(0); };
-$$('[data-go]').forEach((b) => b.onclick = (e) => go(b.dataset.go === 'import' && e.shiftKey ? 'export' : b.dataset.go)); $('#mini').onclick = () => go('tape');
-addEventListener('keydown', (e) => { if (node && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e' && !$('#dlg').open) { e.preventDefault(); go('export'); } });
+$$('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go)); $('#mini').onclick = () => go('tape');
 const go = (v) => { if (v === 'album') { if (playing || recording) send({ k: 'play', on: false }); } else astop(); document.body.dataset.view = v; transport(); size(); dirty = true; if (v === 'export') xrows(); };
 
 /* ---- tape screen ---- */
@@ -416,7 +419,7 @@ function drawLfo(c) {
 }
 
 /* ---- album: the two finished sides of an OP-1, in stereo, apart from the tape. A side is kept in drizzle-sounds as ten-second pieces, so it is never whole in memory ---- */
-const AP = SR * 10, AW = SR / 10, alb = [null, null], apos = [0, 0], akey = (s, id, k) => `album-${'ab'[s]}` + (id ? `-${id}-${k}` : ''); let aside = 0, aon = null, adrag = null;
+const AP = SR * 10, AW = SR / 10, alb = [null, null], apos = [0, 0], akey = (s, id, k) => `album-${'ab'[s]}` + (id ? `-${id}-${k}` : ''); let aside = 0, aon = null, adrag = null, aid = 0;
 const dropSide = (s, id, n) => dropSounds(Array.from({ length: n }, (_, k) => akey(s, id, k)));
 async function putSide(s, n, read, say) { // the new side is written in full before the old one goes
   if (!(n > 0)) throw Error('side ' + 'AB'[s] + ' is empty'); const id = newId(), N = Math.ceil(n / AP), pk = [0, 1].map(() => new Uint8Array(Math.ceil(n / AW))), old = alb[s];
@@ -431,21 +434,16 @@ async function cutSide(s) { const old = alb[s]; if (!old) return; alb[s] = null;
 function albumUi() { const on = alb.some(Boolean); document.body.classList.toggle('album', on); $('#atab').hidden = !on; if (on && !alb[aside]) aside = alb[0] ? 0 : 1; dirty = true; }
 const inAlbum = () => document.body.dataset.view === 'album';
 const transport = () => { const a = inAlbum(); $('#play').setAttribute('aria-pressed', a ? !!aon : playing); $('#rec').setAttribute('aria-pressed', recording); $('#rec').disabled = a; $('#undo').disabled = a || !undoN; dirty = true; };
-const anow = (s = aside) => aon && aon.s === s ? Math.min(alb[s].n, aon.from + Math.max(0, ctx.currentTime - aon.t0) * SR) : apos[s];
-function astop() {
-  const me = aon; if (!me) return; const p = anow(me.s); apos[me.s] = p >= alb[me.s].n ? 0 : p; aon = null; clearInterval(me.h); me.out.gain.setTargetAtTime(0, ctx.currentTime, .005); setTimeout(() => { me.src.forEach((q) => q.stop()); me.out.disconnect(); }, 60); transport();
-}
-function aplay() { // straight to the output: the album is already mixed, so no tape effects and no tape speed
-  astop(); const s = aside, A = alb[s]; if (!A || !ctx) return; send({ k: 'play', on: false }); wake();
-  const from = Math.floor(apos[s]) < A.n ? Math.floor(apos[s]) : 0, me = aon = { s, from, t0: Infinity, next: from, out: ctx.createGain(), src: new Set(), h: 0, busy: false }; me.out.connect(ctx.destination);
-  const fill = async () => { if (me.busy) return; me.busy = true;
-    try { while (me === aon && me.next < A.n && me.next - anow(s) < AP * 1.5) {
-      const k = Math.floor(me.next / AP), o = me.next - k * AP, d = await getRaw(akey(s, A.id, k)); if (me !== aon) return; if (!d) throw Error('part of it is missing');
-      const n = d.length / 2 - o, b = ctx.createBuffer(2, n, SR); for (const c of [0, 1]) { const x = b.getChannelData(c); for (let i = 0; i < n; i++) x[i] = d[(i + o) * 2 + c] / 32768; }
-      if (me.t0 === Infinity) me.t0 = Math.ceil((ctx.currentTime + .06) * ctx.sampleRate) / ctx.sampleRate; // on a whole sample, so the pieces join without a click
-      const q = ctx.createBufferSource(), at = me.t0 + (me.next - from) / SR, late = ctx.currentTime - at; q.buffer = b; q.connect(me.out); me.src.add(q); q.onended = () => me.src.delete(q); if (late > 0) q.start(0, late); else q.start(at); me.next += n; } }
+const anow = (s = aside) => aon && aon.s === s ? aon.p : apos[s];
+function astop(ended) { const me = aon; if (!me) return; apos[me.s] = ended || me.p >= alb[me.s].n ? 0 : me.p; aon = null; clearInterval(me.h); if (!ended) send({ k: 'albx', id: me.id }); transport(); }
+function aplay() { // the audio thread mixes it in at the very end: the album is already finished, so no master section and no tape speed
+  astop(); const s = aside, A = alb[s]; if (!A || !node) return; send({ k: 'play', on: false }); wake();
+  const from = Math.floor(apos[s]) < A.n ? Math.floor(apos[s]) : 0, me = aon = { id: ++aid, s, p: from, next: from, h: 0, busy: false }; send({ k: 'alb', id: me.id, p: from, n: A.n });
+  me.fill = async () => { if (me.busy) return; me.busy = true;
+    try { while (me === aon && me.next < A.n && me.next - me.p < AP * 1.5) {
+      const k = Math.floor(me.next / AP), d = await getRaw(akey(s, A.id, k)); if (me !== aon) return; if (!d) throw Error('part of it is missing'); const c = d.slice(); send({ k: 'albd', id: me.id, at: k * AP, d: c }, [c.buffer]); me.next = k * AP + d.length / 2; } }
     catch (e) { if (me === aon) { astop(); toast('This side cannot be played: ' + e.message); } } finally { me.busy = false; } };
-  me.h = setInterval(() => { if (anow(s) >= A.n) astop(); else fill(); }, 400); fill(); transport();
+  me.h = setInterval(me.fill, 400); me.fill(); transport();
 }
 const aseek = (s, p) => { const on = !!aon; astop(); aside = s; apos[s] = p; if (on) aplay(); dirty = true; };
 const ALAB = 48, AX0 = 34, AX1 = 16; // the line with the letter and the time, then the margins of the picture, in screen pixels
@@ -537,7 +535,7 @@ async function addSounds(list) {
 async function take(files) {
   if (!files.length) return; $('#fname').textContent = 'Reading…'; $('#pick').disabled = true; found = null; rows();
   proj = null;
-  if (files.length === 1 && /\.zip$/i.test(files[0].name)) { try { const z = await Backup.unzip(files[0]); if (z.some((x) => x.name === 'project.json')) { try { proj = await readProject(z); const n = proj.m.tape.filter((x) => x.length).length; $('#fname').textContent = files[0].name; $('#inote').textContent = `Drizzle project saved on ${new Date(proj.m.saved).toLocaleString()}, ${n} recorded track${n === 1 ? '' : 's'}. Opening it replaces your current tape and settings${proj.m.album?.some(Boolean) ? ', and your Album' : ''}: export them first if you want to keep them.`; } catch (e) { $('#fname').textContent = 'Could not open this project: ' + e.message; } $('#pick').disabled = false; rows(); return; } } catch (e) {} }
+  if (files.length === 1 && /\.zip$/i.test(files[0].name)) { try { const z = await Backup.unzip(files[0]); if (z.some((x) => x.name === 'project.json')) { try { proj = await readProject(z); proj.file = files[0]; const n = proj.m.tape.filter((x) => x.length).length; $('#fname').textContent = files[0].name; $('#inote').textContent = `Drizzle project saved on ${new Date(proj.m.saved).toLocaleString()}, ${n} recorded track${n === 1 ? '' : 's'}. Opening it replaces your current tape and settings${proj.m.album?.some(Boolean) ? ', and your Album' : ''}: export them first if you want to keep them.`; } catch (e) { $('#fname').textContent = 'Could not open this project: ' + e.message; } $('#pick').disabled = false; rows(); return; } } catch (e) {} }
   try { const r = await Backup.scan([...files], (n, of) => { $('#fname').textContent = `Reading ${n} of ${of} files…`; }), by = (k) => r.presets.filter((p) => p.kind === k); found = { ...r, drum: by('drum'), sample: by('sample'), synth: by('synth') };
     $('#fname').textContent = files.length > 1 ? files.length + ' files' : files[0].name;
     if (!r.tape.length && !r.album.length && !r.presets.length) { $('#inote').textContent = 'No OP-1 sounds or tape in these files. The backup should hold .aif files.'; }
@@ -553,7 +551,7 @@ async function lay(a, ch, t) {
 }
 const TYPE = { string: 0, cluster: 1, fm: 2, pulse: 3, phase: 3, dsynth: 3, voltage: 3, digital: 4, dna: 4 }, FT = { delay: 0, spring: 1, grid: 2, nitro: 3, phone: 4, punch: 5, cwo: 6 };
 $('#doit').onclick = async () => {
-  if (proj) { const p = proj; proj = null; $('#doit').disabled = true; try { await openProject(p); } catch (e) { $('#inote').textContent = 'Opening stopped: ' + e.message; } ready2(); return; }
+  if (proj) { const p = proj; proj = null; $('#doit').disabled = true; try { await openProject(p); PC_.opened?.(p.file); } catch (e) { $('#inote').textContent = 'Opening stopped: ' + e.message; } ready2(); return; }
   const b = $('#doit'), want = (k) => $('#r' + k).checked, tape = want('tape'), album = want('album'); b.disabled = true; b.textContent = 'Importing…'; send({ k: 'play', on: false }); let t = -1;
   try {
     if (tape) for (const f of found.tape) { t = f.t; $('#inote').textContent = `Tape, track ${f.t + 1} of 4…`; await lay(Backup.aiff(await f.bytes()), -1, f.t); } t = -1;
@@ -637,13 +635,37 @@ async function openProject({ m, get }) {
   fxed = -1; page = 'sound'; send({ k: 'seek', p: 0 }); sync(); seqSend(); ui(); stale(); say('Project opened.'); toast('Project opened');
 }
 
-/* ---- a tap on the name shows what is going on, for troubleshooting ---- */
-$('h1').onclick = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 c
-Sound: ${ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
+/* ---- the Drizzle menu: right click or tap on the name ---- */
+// a new project: everything that makes the piece goes back to the start. Presets and sounds stay
+async function newProject() {
+  await halt(); astop(); [...held.keys()].forEach(release); run(false); send({ k: 'wipe' }); await cutSide(0); await cutSide(1);
+  Object.assign(S, JSON.parse(FRESH)); S.kit = S.smp = null; put('kv', 'kit', null); put('kv', 'smp', null); const k = defaultKit(); loadAudio(true, k.d, k.slots); loadAudio(false, defaultSample());
+  fxed = -1; page = 'sound'; mfed = 0; rev = false; send({ k: 'rev', on: false }); view = { a: 0, n: SR * 30, free: false }; proj = null; sync(); seqSend(); ui(); stale(); rows(); keep(); go('play'); toast('New project');
+}
+const askNew = () => sheet('New project', el('p', { textContent: 'This empties the tape and the Album, and sets the synths, the sequencers, the tempo and the master section back to the start. It cannot be undone. Your presets and sounds stay.' }),
+  el('div', { className: 'act' }, el('button', { textContent: 'Cancel', onclick: () => $('#dlg').close() }), el('button', { textContent: 'Save a copy first', onclick: () => { $('#dlg').close(); go('export'); $('#xnote').textContent = 'Create the Project, then Save it. After that, pick New Project again.'; } }), el('button', { className: 'go', textContent: 'Start new', onclick: () => { $('#dlg').close(); newProject(); } })));
+const openFile = () => { go('import'); $('#file').click(); };
+const check = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 d
+Sound: ${PC_.sound ? PC_.sound() : ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
 Seq: ${sq.on ? 'on' : 'off'}, reduce motion: ${still.matches ? 'on' : 'off'}
-Saving: ${db ? 'yes' : 'no'}` }), el('div', { className: 'act' }, el('button', { textContent: 'Play a test note', onclick: () => { wake(); send({ k: 'eng', e: S.eng }); send({ k: 'on', n: 60, v: .9 }); hit(60); setTimeout(() => send({ k: 'off', n: 60 }), 600); } }), done()));
+Saving: ${db ? 'yes' : 'no'}` }), el('div', { className: 'act' }, el('button', { textContent: 'Play a test note', onclick: testNote }), done()));
+const testNote = () => { wake(); send({ k: 'eng', e: S.eng }); send({ k: 'on', n: 60, v: .9 }); hit(60); setTimeout(() => send({ k: 'off', n: 60 }), 600); };
+const menuOff = () => { const m = $('#menu'); if (m) { m.remove(); $('h1').setAttribute('aria-expanded', 'false'); } };
+async function menuOn(focus) {
+  if ($('#menu')) { menuOff(); return; } if (!node || $('#dlg').open) return; const recent = PC_.recent ? await PC_.recent() : [];
+  const item = (t, key, f) => { const b = el('button', { textContent: t, onclick: () => { menuOff(); f(); } }, ...(key ? [el('kbd', { textContent: key })] : [])); b.setAttribute('role', 'menuitem'); return b; }, line = () => el('hr');
+  const m = el('div', { id: 'menu' }, item('New Project…', 'Ctrl+N', askNew), item('Open Project…', 'Ctrl+O', openFile), ...(PC_.recent ? [el('small', { textContent: 'Recent Projects' }), ...(recent.length ? recent.map((r) => { const b = item(r.name, '', () => PC_.open(r)); b.className = 'rc'; b.title = r.path; return b; }) : [el('p', { textContent: 'None yet' })])] : []),
+    line(), item('Import', 'Ctrl+I', () => go('import')), item('Export', 'Ctrl+E', () => go('export')), line(), ...(PC_.audio ? [item('Audio/MIDI Settings…', '', PC_.audio)] : []), item('Drizzle check', '', check));
+  const r = $('h1').getBoundingClientRect(); m.setAttribute('role', 'menu'); m.style.left = Math.max(8, r.left) + 'px'; m.style.top = r.bottom + 8 + 'px'; document.body.append(m); $('h1').setAttribute('aria-expanded', 'true'); if (focus) m.querySelector('button').focus();
+}
+$('h1').onclick = () => menuOn(); $('h1').oncontextmenu = (e) => { e.preventDefault(); if (!$('#menu')) menuOn(); };
+$('h1').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); menuOn(true); } };
+addEventListener('pointerdown', (e) => { if (!e.target.closest('#menu,h1')) menuOff(); }, true); addEventListener('blur', menuOff);
+addEventListener('keydown', (e) => { // the menu has the arrows while it is open; the shortcuts work everywhere
+  const m = $('#menu'); if (m) { const B = [...m.querySelectorAll('button')], i = B.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowUp: i - 1 }[e.key]; if (e.key === 'Escape') { menuOff(); $('h1').focus(); } else if (to !== undefined) { e.preventDefault(); B[(to + B.length) % B.length].focus(); } }
+  if (!node || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || $('#dlg').open) return; const f = { n: askNew, o: openFile, i: () => go('import'), e: () => go('export') }[e.key.toLowerCase()]; if (f) { e.preventDefault(); menuOff(); f(); } });
 
 /* ---- start ---- */
 const ready = (async () => {
