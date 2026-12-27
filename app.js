@@ -138,12 +138,12 @@ function setVal(i, v) {
   if (fxed >= 0) send({ k: 'fx', e: fxed, v: c.v }); else if (page === 'env') send({ k: 'env', i, v: c.v[i] }); else send({ k: 'par', e: S.eng, i, v: c.v[i] });
   paint(k); save();
 }
-// four knobs of the metal front (skin/hw_knob.png), one colour each: eleven ticks light up to the value, a raindrop on the cap points at it
+// four knobs of the metal front (skin/knob1-4.png, lt_knob1-4.png on the light front), one colour each: eleven ticks light up to the value, a light grey raindrop on the cap points at it; no number beside it, only words on the LFO and Voice pages
 const KNOB = ['#57EFA4', '#CFCBFA', '#FF5266', '#5A84FF'];
 const TICKS = Array.from({ length: 11 }, (_, i) => { const a = (135 + 27 * i) * Math.PI / 180, p = (r) => (44 + r * Math.cos(a)).toFixed(2) + ' ' + (44 + r * Math.sin(a)).toFixed(2); return `<path class="tk" d="M${p(35.4)}L${p(42)}"/>`; }).join('');
-const KNOBS = KNOB.map((c) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 88 80">${TICKS}<image class="kd" href="skin/hw_knob.png" x="-14" y="-14" width="116" height="116"/><image class="kl" href="skin/lt_knob.png" x="-14" y="-14" width="116" height="116"/><g class="cap"><path d="M44 23C46.6 27.4 48.6 30 48.6 32.6a4.6 4.6 0 0 1-9.2 0C39.4 30 41.4 27.4 44 23Z"/></g></svg><div><b></b><span></span></div></div>`).join(''); $('#dials').innerHTML = KNOBS;
+const KNOBS = KNOB.map((c, i) => `<div class="dial" style="--c:${c}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 88 80">${TICKS}<image class="kd" href="skin/knob${i + 1}.png" x="-14" y="-14" width="116" height="116"/><image class="kl" href="skin/lt_knob${i + 1}.png" x="-14" y="-14" width="116" height="116"/><g class="cap"><path d="M44 23C46.6 27.4 48.6 30 48.6 32.6a4.6 4.6 0 0 1-9.2 0C39.4 30 41.4 27.4 44 23Z"/></g></svg><div><b></b><span></span></div></div>`).join(''); $('#dials').innerHTML = KNOBS;
 const dials = $$('#dials .dial');
-const face = (d, x, name) => { const n = Math.round(x * 100); d.querySelector('b').textContent = n; d.querySelector('span').textContent = name; d.querySelector('.cap').setAttribute('transform', `translate(0 -4.8) rotate(${-135 + 270 * x} 44 44)`); d.querySelectorAll('.tk').forEach((k, i) => k.classList.toggle('lit', i <= Math.round(x * 10))); d.setAttribute('aria-label', name); d.setAttribute('aria-valuenow', n); };
+const face = (d, x, name) => { const n = Math.round(x * 100); d.querySelector('b').textContent = ''; d.removeAttribute('aria-valuetext'); d.querySelector('span').textContent = name; d.querySelector('.cap').setAttribute('transform', `translate(0 -4.8) rotate(${-135 + 270 * x} 44 44)`); d.querySelectorAll('.tk').forEach((k, i) => k.classList.toggle('lit', i <= Math.round(x * 10))); d.setAttribute('aria-label', name); d.setAttribute('aria-valuenow', n); };
 function paint(i) { if (wavy() || voicy()) return; const c = cur(), d = dials[i]; i += c.o || 0; face(d, c.v[i], c.d[i]); }
 const turn = (d, get, set, home) => {
   let y = 0, x = 0, v = 0;
@@ -645,7 +645,7 @@ async function newProject() {
 const askNew = () => sheet('New project', el('p', { textContent: 'This empties the tape and the Album, and sets the synths, the sequencers, the tempo and the master section back to the start. It cannot be undone. Your presets and sounds stay.' }),
   el('div', { className: 'act' }, el('button', { textContent: 'Cancel', onclick: () => $('#dlg').close() }), el('button', { textContent: 'Save a copy first', onclick: () => { $('#dlg').close(); go('export'); $('#xnote').textContent = 'Create the Project, then Save it. After that, pick New Project again.'; } }), el('button', { className: 'go', textContent: 'Start new', onclick: () => { $('#dlg').close(); newProject(); } })));
 const openFile = () => { go('import'); $('#file').click(); };
-const check = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 d
+const check = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 e
 Sound: ${PC_.sound ? PC_.sound() : ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}

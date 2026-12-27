@@ -109,8 +109,9 @@ footer{gap:10px}.card{width:auto}}
 [data-skin=light] .oct span{color:#0E0F11}
 [data-skin=light] #start a{color:#0E0F11}
 [data-skin=light] .row{border-color:#8E9196}
-/* knobs in the same metal; the values on the front turn black, the ticks take deeper colours */
-[data-skin=light] .kd{display:none}[data-skin=light] .kl{display:inline}[data-skin=light] .cap path{fill:#0E0F11}
+.dial .cap path{fill:#D9DBDF;stroke:#0009;stroke-width:.9;paint-order:stroke}.dial div:has(b:empty){display:none}
+/* deeper knobs for the light metal; the words on the front turn black, the ticks take deeper colours */
+[data-skin=light] .kd{display:none}[data-skin=light] .kl{display:inline}
 [data-skin=light] :is(#dials,#ld) .tk{stroke:#85888E}[data-skin=light] :is(#dials,#ld) .dial b{color:#0E0F11;text-shadow:0 1px 0 #FFF8}
 [data-skin=light] :is(#dials,#ld) .tk.lit{stroke:var(--k);filter:drop-shadow(0 0 1.5px var(--k))}
 [data-skin=light] .dial:nth-child(1){--k:#079552}[data-skin=light] .dial:nth-child(2){--k:#7450D8}[data-skin=light] .dial:nth-child(3){--k:#E01F38}[data-skin=light] .dial:nth-child(4){--k:#2457E6}
