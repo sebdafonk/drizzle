@@ -645,7 +645,7 @@ async function newProject() {
 const askNew = () => sheet('New project', el('p', { textContent: 'This empties the tape and the Album, and sets the synths, the sequencers, the tempo and the master section back to the start. It cannot be undone. Your presets and sounds stay.' }),
   el('div', { className: 'act' }, el('button', { textContent: 'Cancel', onclick: () => $('#dlg').close() }), el('button', { textContent: 'Save a copy first', onclick: () => { $('#dlg').close(); go('export'); $('#xnote').textContent = 'Create the Project, then Save it. After that, pick New Project again.'; } }), el('button', { className: 'go', textContent: 'Start new', onclick: () => { $('#dlg').close(); newProject(); } })));
 const openFile = () => { go('import'); $('#file').click(); };
-const check = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 e
+const check = () => sheet('Drizzle check', el('p', { style: 'white-space:pre-line;font-size:17px;line-height:1.6', textContent: `Version 2026-12-27 f
 Sound: ${PC_.sound ? PC_.sound() : ctx ? ctx.state + ', ' + ctx.sampleRate + ' Hz' : 'not started'}
 Engine: ${beat && performance.now() - beat < 1500 ? 'answering' : 'silent'}, level ${lvl.toFixed(2)}
 Last note: ${hits.length ? hits[hits.length - 1].n : 'none'}, touch: ${touch ? 'yes' : 'no'}
