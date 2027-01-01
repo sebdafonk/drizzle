@@ -17,7 +17,7 @@ function midiIn(src, d) {
 }
 function midiDrop(src) { for (const i of midiIds()) if (i.startsWith('m' + src + ':')) { MI.late.delete(i); release(i); } }
 function midiPorts() {
-  const a = MI.access ? [...MI.access.inputs.values()].filter((p) => p.state === 'connected') : [];
+  const a = MI.access ? [...MI.access.inputs.values()].filter((p) => p.state === 'connected' && !fireOwns(p.name)) : []; // the Fire, when on, is not a keyboard
   const seen = new Set(a.map((p) => p.id)); for (const i of midiIds()) { const s = i.slice(1, i.lastIndexOf(':', i.lastIndexOf(':') - 1)); if (!seen.has(s)) midiDrop(s); }
   for (const p of a) { if (MI.off.has(p.name)) { if (p.onmidimessage) { p.onmidimessage = null; midiDrop(p.id); } } else if (!p.onmidimessage) p.onmidimessage = (e) => midiIn(p.id, e.data); }
   $('#midi').setAttribute('aria-pressed', a.some((p) => !MI.off.has(p.name))); return a;
@@ -55,7 +55,7 @@ async function audioSheet() {
   const state = asio ? `Playing through ${asio.name} at 44.1 kHz, blocks of ${asio.frames}, about ${Math.round(asio.late * 1000)} ms to the output.${drops ? ` ${drops} dropout${drops > 1 ? 's' : ''} so far: if you hear clicks, pick a bigger buffer.` : ''}` : `Playing through Windows, about ${Math.round((ctx?.outputLatency || ctx?.baseLatency || 0) * 1000)} ms to the output.` + (asioErr ? ' ASIO could not start: ' + asioErr.replace(/[.?!]?$/, (x) => x || '.') : '');
   const a = midiPorts(), M = MI.err ? [el('p', { textContent: 'MIDI could not start: ' + MI.err })] : !a.length ? [el('p', { textContent: 'No MIDI keyboard found. Plug one in: it shows up here by itself. If another program is using it, close that program first.' })]
     : a.map((p) => el('button', { textContent: p.name, ariaPressed: String(!MI.off.has(p.name)), onclick: () => { MI.off.has(p.name) ? MI.off.delete(p.name) : MI.off.add(p.name); try { localStorage.setItem('midi-off', JSON.stringify([...MI.off])); } catch (e) {} audioSheet(); } }));
-  d.replaceChildren(el('h2', { textContent: 'Audio/MIDI Settings' }), el('div', { id: 'audio' }, el('h3', { textContent: 'Audio output' }), ...R, el('p', { textContent: state })), el('div', { className: 'midi' }, el('h3', { textContent: 'MIDI in' }), ...M, el('p', { id: 'midilast', textContent: MI.last || 'No note received yet' })),
+  d.replaceChildren(el('h2', { textContent: 'Audio/MIDI Settings' }), el('div', { id: 'audio' }, el('h3', { textContent: 'Audio output' }), ...R, el('p', { textContent: state })), el('div', { className: 'midi' }, el('h3', { textContent: 'MIDI in' }), ...M, el('p', { id: 'midilast', textContent: MI.last || 'No note received yet' }), ...fireRow()),
     el('div', { className: 'act' }, el('button', { textContent: 'Test note', onclick: testNote }), el('button', { textContent: 'Apply', disabled: !can, onclick: auApply }), el('button', { className: 'go', textContent: 'Close', onclick: () => d.close() })));
   if (!d.open) d.showModal();
 }
@@ -66,4 +66,4 @@ PC_.recent = () => PCP.recent().catch(() => []); PC_.opened = (f) => { PCP.opene
 PC_.open = async (r) => { go('import'); $('#fname').textContent = 'Reading…'; try { const b = await PCP.read(r.path); await take([new File([b], r.name + '.zip')]); } catch (e) { $('#fname').textContent = 'Could not open ' + r.name + ': the file is gone or cannot be read'; } };
 try { if (sessionStorage.getItem('go')) { sessionStorage.removeItem('go'); $('#go').click(); } } catch (e) {}
 $('#midi').onclick = () => audioSheet();
-(async () => { try { if (!navigator.requestMIDIAccess) throw Error('not available here'); MI.access = await navigator.requestMIDIAccess(); MI.access.onstatechange = () => { midiPorts(); if ($('#dlg').open && $('#midilast')) audioSheet(); }; } catch (e) { MI.err = e.message; } midiPorts(); })();
+(async () => { try { if (!navigator.requestMIDIAccess) throw Error('not available here'); MI.access = await navigator.requestMIDIAccess({ sysex: true }).catch(() => navigator.requestMIDIAccess()); MI.access.onstatechange = () => { midiPorts(); if ($('#dlg').open && $('#midilast')) audioSheet(); }; } catch (e) { MI.err = e.message; } midiPorts(); })();

@@ -14,3 +14,4 @@ The program is in `dist/Drizzle-win32-x64`.
 - `src/midi.js` is added at the end of `app.js`. `src/main.js` opens the window.
 - `src/engine.js` plays through ASIO: it runs `worklet.js` in a process of its own, and the driver asks for each block. The driver access is [audify](https://github.com/almoghamdani/audify) (MIT, with RtAudio); `prepare.js` copies its compiled files into `native/`. `src/preload.js` lists all that the window may ask the program.
 - The music is saved in `%APPDATA%\Drizzle`.
+- `src/fire.js` drives an Akai Fire (pads, colours, knobs, screen): see [docs/akai-fire.md](docs/akai-fire.md).
