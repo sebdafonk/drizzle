@@ -11,6 +11,10 @@ The PC program can drive an Akai Fire in both directions: its pads do what Drizz
 
 The choice is remembered. While it is on, the Fire is not listed as a MIDI keyboard.
 
+Right-click > **AKAI FIRE HELP** shows every control of the Fire and what it does.
+
+![AKAI FIRE HELP](images/fire-help.png)
+
 ## Layout
 
 | Fire | Drizzle |
@@ -34,6 +38,9 @@ In **Grid** the whole Fire is the grid: 16 steps, four of the eight lines (PATTE
 | NOTE | 16 pads: keys or sequencer |
 | PLAY, STOP, REC | The tape |
 | GRID left and right | Octave |
+| MUTE/SOLO, the four buttons left of the pads | Mute the four tape tracks around the armed one (ALT: the other four); SHIFT + button: solo. The bar beside each is dim green when the track plays, red when muted, bright green in solo |
+| SHIFT + PATTERN/SONG | METRONOME (Click on or off) |
+| Lamps | PLAY, STOP, REC, SHIFT and PATTERN/SONG light with the state of Drizzle |
 | SHIFT + step, ALT + step | Tie; write from this step |
 
 Scale and Chords go to the next choice at each press.

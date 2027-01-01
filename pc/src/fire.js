@@ -3,7 +3,7 @@
    Added at the end of app.js by tools/prepare.js, before midi.js: it sees the same names as the window. */
 let fireOn = false; try { fireOn = localStorage.getItem('fire') === '1'; } catch (e) {}
 const FI = { in: null, out: null, state: 'off', shown: null, tick: 0, busy: false, shift: false, alt: false, keys: false, page: 0, pads: new Map(), last: [48], text: '', touch: -1 };
-const FB = { selectPress: 25, mode: 26, patternUp: 31, patternDown: 32, gridLeft: 34, gridRight: 35, note: 45, shift: 48, alt: 49, play: 51, stop: 52, rec: 53 };
+const FB = { selectPress: 25, mode: 26, patternUp: 31, patternDown: 32, gridLeft: 34, gridRight: 35, note: 45, shift: 48, alt: 49, play: 51, stop: 52, rec: 53, patSong: 50, mute1: 36 };
 const isFirePort = (n) => { const s = String(n || '').toLowerCase(); return s.includes('fl studio fire') || s.includes('akai fire') || s.endsWith('fire'); };
 const fireOwns = (name) => fireOn && isFirePort(name);
 
@@ -17,6 +17,17 @@ function fireLed(hex, level = 1) {
 }
 const REST = .45, IVORY = '#E9E6DE', VIOLET = '#A98BFF', AMBER = '#FFAB45', GREEN = '#50EB82', SEQ = '#57EFA4', RED = '#FF3B4E';
 const FENG = [0, 1, 2, 3, 7, 4, 5, 6]; // String, Cluster, FM, Waves, Vapor, Digital, Drums, Sampler: as on the screen
+
+/* ---- the lamps: one Control Change each. Buttons at their note number, dim at rest and bright when on; the four small bars by MUTE/SOLO
+   are CC 40 to 43 (2 dim green, 3 bright red, 4 bright green). MUTE/SOLO act on the four tape tracks around the armed one, ALT on the other four ---- */
+const fireGroup = () => (Math.floor(S.arm / 4) * 4) ^ (FI.alt ? 4 : 0);
+function fireLamps(off) {
+  const on = playing || aon, list = [[FB.play, playing ? 3 : 1], [FB.stop, on ? 1 : 2], [FB.rec, recording ? 3 : 1], [FB.patSong, S.click ? 3 : 0], [FB.shift, FI.shift ? 3 : 0]];
+  for (let i = 0; i < 4; i++) { const t = S.trk[fireGroup() + i]; list.push([FB.mute1 + i, t.solo || t.mute ? 2 : 0], [40 + i, t.solo ? 4 : t.mute ? 3 : 2]); }
+  const key = off ? 'off' : list.join();
+  if (!off && key === FI.lamps) return;
+  list.forEach(([n, v]) => FI.out.send([0xB0, n, off ? 0 : v])); FI.lamps = key;
+}
 
 /* ---- what the pads are: the keys below take a click, so that the window and the Fire always do the same thing ---- */
 const firePads = () => sq.on && !FI.keys && S.sq.m === 0 && !sq.write ? 'steps' : 'keys';
@@ -178,6 +189,8 @@ function fireNote(note, v) {
     if (note === FB.play) click('#play');
     else if (note === FB.stop) { if (playing || aon) click('#play'); }
     else if (note === FB.rec) click('#rec');
+    else if (note === FB.patSong) { if (FI.shift) click('#click'); } // METRONOME is SHIFT + PATTERN/SONG, as printed on the Fire
+    else if (note >= FB.mute1 && note < FB.mute1 + 4) click('.hd button.' + (FI.shift ? 's' : 'm'), fireGroup() + note - FB.mute1);
     else if (note === FB.note) { FI.keys = !FI.keys; toast(FI.keys ? 'Fire pads: keys' : 'Fire pads: sequencer'); }
     else if (note === FB.patternUp) FI.page = 1;
     else if (note === FB.patternDown) FI.page = 0;
@@ -207,6 +220,52 @@ window.drizzleFireNames = () => Array.from({ length: 64 }, (_, i) => {
   return (x < 8 ? fireTop(row, x) : fireRight(row * 8 + x - 8))?.name || '';
 });
 
+/* ---- AKAI FIRE HELP (right-click): a drawing of the Fire with what every control does; the pads show their colours and names of the moment ---- */
+function fireHelpPads() {
+  const lift = (x) => Math.round(255 * Math.pow(x / 127, 1 / 2.2));
+  return fireFrame().map((c, i) => {
+    const row = i >> 4, x = i % 16, dark = !(c[0] || c[1] || c[2]), fill = dark ? '#17181B' : `rgb(${c.map(lift).join()})`;
+    const name = x >= 8 ? fireRight(row * 8 + x - 8)?.name : row < 2 ? fireTop(row, x)?.name : String((row - 2) * 8 + x + 1);
+    const light = !dark && lift(c[0]) * .3 + lift(c[1]) * .59 + lift(c[2]) * .11 > 150;
+    return el('i', { className: x === 8 ? 'half' : '', textContent: name || '', style: `background:${fill};color:${light ? '#000' : dark ? '#777' : '#fff'}` });
+  });
+}
+function fireHelp() {
+  const key = (name, does, unused) => el('div', { className: unused ? 'fk off' : 'fk' }, el('b', { textContent: name }), el('span', { textContent: does }));
+  const top = [key('MODE', 'next page (Sound, Envelope, LFO...); on Tape, Master'), key('KNOBS 1-4', 'the four dials of the window'), key('SCREEN', 'engine, page, dials by name, steps or tape'),
+    key('SELECT', 'turn: tempo. ALT: volume of the armed track. SHIFT: along the tape. Press: Click'), key('PATTERN \u25B2\u25BC', 'other lines of the Grid'), key('BROWSER', 'not used', true), key('GRID \u25C0\u25B6', 'octave down / up')];
+  const bottom = [key('STEP', 'not used', true), key('NOTE', '16 pads: keys or sequencer'), key('DRUM', 'not used', true), key('PERFORM', 'not used', true), key('SHIFT', 'solo; tie on a step'), key('ALT', 'mute; write from a step'),
+    key('PATTERN / SONG', 'SHIFT: METRONOME'), key('PLAY', 'tape: play / stop'), key('STOP', 'stop'), key('REC', 'record on the tape')];
+  const mutes = [0, 1, 2, 3].map((i) => { const t = S.trk[fireGroup() + i]; return el('div', { className: 'fm' }, el('b', { textContent: String(i + 1) }), el('u', { style: `background:${t.solo ? '#50EB82' : t.mute ? '#FF5B5B' : '#2F6B43'}` })); });
+  const d = $('#dlg');
+  sheet('AKAI FIRE: how Drizzle uses it', el('div', { className: 'fhrow' }, ...top),
+    el('div', { className: 'fhmid' }, el('div', { className: 'fhm' }, el('small', { textContent: 'MUTE / SOLO' }), ...mutes), el('div', { className: 'fhpads' }, ...fireHelpPads())),
+    el('div', { className: 'fhrow' }, ...bottom),
+    el('p', { textContent: 'MUTE / SOLO: the four tape tracks around the armed one (ALT: the other four). SHIFT + button: solo. Bar: dim green plays, red muted, bright green solo.' }),
+    el('p', { textContent: 'Lamps: PLAY, STOP, REC, SHIFT and PATTERN / SONG light with the state of Drizzle. Turn it on with the MIDI key > Akai Fire; close FL Studio first.' }),
+    el('div', { className: 'act' }, el('button', { className: 'go', textContent: 'Close', onclick: () => d.close() })));
+  d.classList.add('firehelp'); d.addEventListener('close', () => d.classList.remove('firehelp'), { once: true });
+}
+document.head.append(el('style', { textContent: `
+dialog.firehelp{width:min(1180px,96vw);max-height:96vh}
+.fhrow{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:6px 0}
+.fk{background:#0F1013;border:1px solid #FFAB4599;border-radius:8px;padding:6px 4px;text-align:center;color:#E9E6DE}.fk b{display:block;font-size:11px}.fk span{display:block;font-size:11px;line-height:1.2;opacity:.65;margin-top:2px}.fk.off{border-color:#54565D;color:#54565D}
+.fhmid{display:flex;gap:8px;margin:8px 0;background:#232428;border-radius:10px;padding:8px}.fhm{display:grid;grid-template-rows:auto repeat(4,1fr);gap:4px;color:#E9E6DE}.fhm small{font-size:10px;font-weight:700}
+.fm{display:flex;gap:6px;align-items:center;justify-content:center}.fm b{background:#0F1013;border:1px solid #FFAB4599;border-radius:4px;padding:2px 9px;font-size:12px}.fm u{width:6px;height:28px;border-radius:3px}
+.fhpads{flex:1;display:grid;grid-template-columns:repeat(16,1fr);gap:4px;padding-top:16px}.fhpads i{font-style:normal;font-size:9.5px;font-weight:700;min-height:46px;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden}.fhpads i.half{margin-left:6px}
+.firemenu{position:fixed;z-index:50;background:var(--pan);color:var(--ink);border:1px solid var(--edge);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0008}.firemenu button{background:var(--hi);padding:0 18px;min-height:40px}
+` }));
+let fireMenu = null;
+const fireMenuOff = () => { fireMenu?.remove(); fireMenu = null; };
+addEventListener('contextmenu', (e) => {
+  fireMenuOff();
+  if (e.target.closest('h1, input, textarea, select, dialog, #menu, #lc, #sq, #ac')) return; // those have their own use of the right button
+  fireMenu = el('div', { className: 'firemenu' }, el('button', { textContent: 'AKAI FIRE HELP', onclick: () => { fireMenuOff(); fireHelp(); } }));
+  fireMenu.style.left = Math.min(e.clientX, innerWidth - 200) + 'px'; fireMenu.style.top = Math.min(e.clientY, innerHeight - 60) + 'px';
+  document.body.append(fireMenu);
+});
+addEventListener('pointerdown', (e) => { if (fireMenu && !fireMenu.contains(e.target)) fireMenuOff(); }, true);
+
 /* ---- the port ---- */
 function fireSend(frame, all) {
   const cells = []; frame.forEach((c, i) => { if (all || !FI.shown || c.join() !== FI.shown[i].join()) cells.push(i, ...c); });
@@ -215,7 +274,7 @@ function fireSend(frame, all) {
 }
 function fireRelease() { for (const pad of FI.pads.keys()) if (held.has('mfire:' + pad)) release('mfire:' + pad); FI.pads.clear(); FI.shift = FI.alt = false; }
 function fireClose(state) {
-  if (FI.out) try { fireSend(Array.from({ length: 64 }, () => [0, 0, 0]), true); fireShow(new Uint8Array([0, 7, 0, 127, ...new Array(1171).fill(0)]), true); } catch (e) {}
+  if (FI.out) try { fireSend(Array.from({ length: 64 }, () => [0, 0, 0]), true); fireShow(new Uint8Array([0, 7, 0, 127, ...new Array(1171).fill(0)]), true); fireLamps(true); } catch (e) {}
   if (FI.in) { FI.in.onmidimessage = null; FI.in.close?.(); } FI.out?.close?.();
   FI.in = FI.out = FI.shown = null; fireRelease(); FI.state = state;
 }
@@ -227,7 +286,7 @@ async function firePoll() {
   if (!i || !o) { if (FI.in) fireClose(FI.state); fireState('notfound'); return; }
   if (FI.in === i && FI.out === o) return;
   FI.busy = true;
-  try { await i.open(); await o.open(); if (!fireOn) return; FI.in = i; FI.out = o; FI.shown = null; FI.text = ''; i.onmidimessage = fireIn; midiPorts(); fireState('connected'); }
+  try { await i.open(); await o.open(); if (!fireOn) return; FI.in = i; FI.out = o; FI.shown = null; FI.text = ''; FI.lamps = ''; i.onmidimessage = fireIn; midiPorts(); fireState('connected'); }
   catch (e) { fireState('busy'); }
   finally { FI.busy = false; }
 }
@@ -239,6 +298,6 @@ const fireRow = () => [el('h3', { textContent: 'Akai Fire' }), el('button', { te
 setInterval(() => {
   if (!fireOn) return;
   if (FI.tick-- <= 0) { FI.tick = 45; firePoll(); } // every 1.5 s
-  if (FI.out) try { fireSend(fireFrame()); if (FI.tick % 3 === 0) fireShow(fireScreen()); } catch (e) { fireClose('notfound'); }
+  if (FI.out) try { fireSend(fireFrame()); fireLamps(); if (FI.tick % 3 === 0) fireShow(fireScreen()); } catch (e) { fireClose('notfound'); }
 }, 33);
 addEventListener('pagehide', () => { if (FI.out) fireClose('off'); });
