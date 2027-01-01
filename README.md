@@ -21,3 +21,13 @@ SHA-256: `c73c8aafc936c677df4612aafa1047d1cc75727c6fd96c9b466604d6409be41e`
 SHA-256: `faba1c2eb958626612a48fb747255024559e970d2ab63ebc8dfaecd345436388`. Built from commit b8f3c37, folder `vst`.
 
 GPL-3.0. Source: the [main branch](https://github.com/sebdafonk/drizzle/tree/main), commit b8f3c37, folder `pc`. Effects based on [op1-fx](https://github.com/Bombest-Audio/op1-fx) by Bombest.
+
+## Test build with Akai Fire support
+
+**[Download Drizzle-PC-Windows-AkaiFire.7z](https://github.com/sebdafonk/drizzle/raw/downloads/Drizzle-PC-Windows-AkaiFire.7z)** (98 MB), version 2027-01-01 a
+
+Extract it and run **Drizzle.exe** in the "Drizzle PC" folder. Then: **MIDI** key, **Akai Fire: pads, keys and colours**. It only keeps the English and French files of the web engine.
+
+**Never run on Windows nor with an Akai Fire**: only tested on Linux with a simulated Fire. It saves in the same place as the other program (`%APPDATA%\Drizzle`): save your project first.
+
+SHA-256: `72aef931463548a0a0b96f23d2a4f6f980074e37363155ca1e194f82243e41d7`. Built from commit 1314eb7, branch `claude/akai-fire`, folder `pc`.
