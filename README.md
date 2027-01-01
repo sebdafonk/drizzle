@@ -24,10 +24,10 @@ GPL-3.0. Source: the [main branch](https://github.com/sebdafonk/drizzle/tree/mai
 
 ## Test build with Akai Fire support
 
-**[Download Drizzle-PC-Windows-AkaiFire.7z](https://github.com/sebdafonk/drizzle/raw/downloads/Drizzle-PC-Windows-AkaiFire.7z)** (98 MB), version 2027-01-01 a
+**[Download Drizzle-PC-Windows-AkaiFire.7z](https://github.com/sebdafonk/drizzle/raw/downloads/Drizzle-PC-Windows-AkaiFire.7z)** (98 MB), version 2027-01-01 b
 
-Extract it and run **Drizzle.exe** in the "Drizzle PC" folder. Then: **MIDI** key, **Akai Fire: pads, keys and colours**. It only keeps the English and French files of the web engine.
+Extract it and run **Drizzle.exe** in the "Drizzle PC" folder. Then: **MIDI** key, **Akai Fire: pads, keys and colours**. Right-click for **AKAI FIRE HELP**. It only keeps the English and French files of the web engine.
 
 **Never run on Windows nor with an Akai Fire**: only tested on Linux with a simulated Fire. It saves in the same place as the other program (`%APPDATA%\Drizzle`): save your project first.
 
-SHA-256: `72aef931463548a0a0b96f23d2a4f6f980074e37363155ca1e194f82243e41d7`. Built from commit 1314eb7, branch `claude/akai-fire`, folder `pc`.
+SHA-256: `8691ca64661b08317b58dd23ebff59ca539e45a2d1d8e245ee5ad23056c30149`. Built from commit 2c24e8c, branch `claude/akai-fire`, folder `pc`.
