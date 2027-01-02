@@ -17,7 +17,7 @@ function midiIn(src, d) {
 }
 function midiDrop(src) { for (const i of midiIds()) if (i.startsWith('m' + src + ':')) { MI.late.delete(i); release(i); } }
 function midiPorts() {
-  const a = MI.access ? [...MI.access.inputs.values()].filter((p) => p.state === 'connected' && !fireOwns(p.name)) : []; // the Fire, when on, is not a keyboard
+  const a = MI.access ? [...MI.access.inputs.values()].filter((p) => p.state === 'connected' && !fireOwns(p.name) && !slOwns(p.name)) : []; // the Fire and the InControl port of the SL MK3, when on, are not keyboards
   const seen = new Set(a.map((p) => p.id)); for (const i of midiIds()) { const s = i.slice(1, i.lastIndexOf(':', i.lastIndexOf(':') - 1)); if (!seen.has(s)) midiDrop(s); }
   for (const p of a) { if (MI.off.has(p.name)) { if (p.onmidimessage) { p.onmidimessage = null; midiDrop(p.id); } } else if (!p.onmidimessage) p.onmidimessage = (e) => midiIn(p.id, e.data); }
   $('#midi').setAttribute('aria-pressed', a.some((p) => !MI.off.has(p.name))); return a;

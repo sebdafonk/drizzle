@@ -66,11 +66,11 @@ function fireStepColour(i) {
   if (st.length) return fireLed(ac, st[0] === -1 ? .5 : 1);
   return i % 4 ? [0, 0, 0] : fireLed(IVORY, .2); // the beats, to find one's place
 }
-function fireStep(i) {
+function fireStep(i, alt = FI.alt, shift = FI.shift) { // also used by the SL MK3
   if (i >= S.sq.len) return;
-  if (FI.alt) { sq.at = i; sq.write = true; ui(); toast('Writing from step ' + (i + 1) + ': play the pads'); return; }
+  if (alt) { sq.at = i; sq.write = true; ui(); toast('Writing from step ' + (i + 1) + ': play the pads'); return; }
   const now = [...held.values()].filter((h) => h.k != null).pop(); if (now) FI.last = [...now.ns];
-  S.sq.steps[i] = FI.shift ? [-1] : S.sq.steps[i].length ? [] : [...FI.last]; seqSend(); ui();
+  S.sq.steps[i] = shift ? [-1] : S.sq.steps[i].length ? [] : [...FI.last]; seqSend(); ui();
 }
 function fireKeyColour(k) {
   for (const h of held.values()) if (h.k === k) return fireLed(AMBER);
@@ -242,7 +242,7 @@ function fireHelp() {
     el('div', { className: 'fhmid' }, el('div', { className: 'fhm' }, el('small', { textContent: 'MUTE / SOLO' }), ...mutes), el('div', { className: 'fhpads' }, ...fireHelpPads())),
     el('div', { className: 'fhrow' }, ...bottom),
     el('p', { textContent: 'MUTE / SOLO: the four tape tracks around the armed one (ALT: the other four). SHIFT + button: solo. Bar: dim green plays, red muted, bright green solo.' }),
-    el('p', { textContent: 'Lamps: PLAY, STOP, REC, SHIFT and PATTERN / SONG light with the state of Drizzle. Turn it on with the MIDI key > Akai Fire; close FL Studio first.' }),
+    el('p', { textContent: 'Lamps: PLAY, STOP, REC, SHIFT and PATTERN / SONG light with the state of Drizzle. Turn it on with a right-click > MAPPING > AKAI Fire; close FL Studio first.' }),
     el('div', { className: 'act' }, el('button', { className: 'go', textContent: 'Close', onclick: () => d.close() })));
   d.classList.add('firehelp'); d.addEventListener('close', () => d.classList.remove('firehelp'), { once: true });
 }
@@ -253,16 +253,19 @@ dialog.firehelp{width:min(1180px,96vw);max-height:96vh}
 .fhmid{display:flex;gap:8px;margin:8px 0;background:#232428;border-radius:10px;padding:8px}.fhm{display:grid;grid-template-rows:auto repeat(4,1fr);gap:4px;color:#E9E6DE}.fhm small{font-size:10px;font-weight:700}
 .fm{display:flex;gap:6px;align-items:center;justify-content:center}.fm b{background:#0F1013;border:1px solid #FFAB4599;border-radius:4px;padding:2px 9px;font-size:12px}.fm u{width:6px;height:28px;border-radius:3px}
 .fhpads{flex:1;display:grid;grid-template-columns:repeat(16,1fr);gap:4px;padding-top:16px}.fhpads i{font-style:normal;font-size:9.5px;font-weight:700;min-height:46px;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden}.fhpads i.half{margin-left:6px}
-.firemenu{position:fixed;z-index:50;background:var(--pan);color:var(--ink);border:1px solid var(--edge);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0008}.firemenu button{background:var(--hi);padding:0 18px;min-height:40px}
+.firemenu{position:fixed;z-index:50;background:var(--pan);color:var(--ink);border:1px solid var(--edge);border-radius:10px;padding:4px;box-shadow:0 8px 24px #0008}.firemenu{display:flex;flex-direction:column;gap:3px}.firemenu button{background:var(--hi);padding:0 18px;min-height:40px;text-align:left}
 ` }));
 let fireMenu = null;
 const fireMenuOff = () => { fireMenu?.remove(); fireMenu = null; };
 addEventListener('contextmenu', (e) => {
   fireMenuOff();
   if (e.target.closest('h1, input, textarea, select, dialog, #menu, #lc, #sq, #ac')) return; // those have their own use of the right button
-  fireMenu = el('div', { className: 'firemenu' }, el('button', { textContent: 'AKAI FIRE HELP', onclick: () => { fireMenuOff(); fireHelp(); } }));
-  fireMenu.style.left = Math.min(e.clientX, innerWidth - 200) + 'px'; fireMenu.style.top = Math.min(e.clientY, innerHeight - 60) + 'px';
-  document.body.append(fireMenu);
+  const x = e.clientX, y = e.clientY, item = (textContent, press, on) => el('button', { textContent: (on ? '\u2713 ' : '') + textContent, ariaPressed: on == null ? undefined : String(on), onclick: () => { fireMenuOff(); press(); } });
+  const place = () => { fireMenu.style.left = Math.max(4, Math.min(x, innerWidth - fireMenu.offsetWidth - 4)) + 'px'; fireMenu.style.top = Math.max(4, Math.min(y, innerHeight - fireMenu.offsetHeight - 4)) + 'px'; };
+  fireMenu = el('div', { className: 'firemenu' }, el('button', { textContent: 'MAPPING \u25B8', onclick: () => {
+    fireMenu.replaceChildren(item('AKAI Fire', () => fireSet(!fireOn), fireOn), item('AKAI FIRE HELP', fireHelp), item('SL MK3', () => slSet(!slOn), slOn), item('SL MK3 HELP', slHelp)); place();
+  } }));
+  document.body.append(fireMenu); place();
 });
 addEventListener('pointerdown', (e) => { if (fireMenu && !fireMenu.contains(e.target)) fireMenuOff(); }, true);
 
@@ -294,7 +297,8 @@ function fireSet(on) {
   fireOn = on; try { localStorage.setItem('fire', on ? '1' : '0'); } catch (e) {}
   if (!on) fireClose('off'); FI.tick = 0; midiPorts(); // the Fire leaves, or comes back to, the ordinary MIDI inputs
 }
-const fireRow = () => [el('h3', { textContent: 'Akai Fire' }), el('button', { textContent: 'Akai Fire: pads, keys and colours', ariaPressed: String(fireOn), onclick: () => { fireSet(!fireOn); audioSheet(); } }), el('p', { id: 'firestate', textContent: fireOn ? FIRE_SAYS[FI.state] : '' })];
+const fireRow = () => [el('h3', { textContent: 'Mapping' }), el('button', { textContent: 'AKAI Fire: pads, keys and colours', ariaPressed: String(fireOn), onclick: () => { fireSet(!fireOn); audioSheet(); } }), el('p', { id: 'firestate', textContent: fireOn ? FIRE_SAYS[FI.state] : '' }),
+  el('button', { textContent: 'SL MK3: pads, knobs, faders and screens', ariaPressed: String(slOn), onclick: () => { slSet(!slOn); audioSheet(); } }), el('p', { id: 'slstate', textContent: slOn ? SL_SAYS[SLM.state] : '' })];
 setInterval(() => {
   if (!fireOn) return;
   if (FI.tick-- <= 0) { FI.tick = 45; firePoll(); } // every 1.5 s

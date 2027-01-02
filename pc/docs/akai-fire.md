@@ -7,11 +7,11 @@ The PC program can drive an Akai Fire in both directions: its pads do what Drizz
 ## Turning it on
 
 1. Plug the Fire in and close any program that uses it (FL Studio, a DAW).
-2. In Drizzle: **MIDI** key, then **Akai Fire: pads, keys and colours**.
+2. In Drizzle: right-click > **MAPPING** > **AKAI Fire** (or **MIDI** key, then **AKAI Fire**).
 
 The choice is remembered. While it is on, the Fire is not listed as a MIDI keyboard.
 
-Right-click > **AKAI FIRE HELP** shows every control of the Fire and what it does.
+Right-click > **MAPPING** > **AKAI FIRE HELP** shows every control of the Fire and what it does.
 
 ![AKAI FIRE HELP](images/fire-help.png)
 
